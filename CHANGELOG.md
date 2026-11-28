@@ -21,6 +21,12 @@ missing):
 - Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like
   wrapped ones, so long code stays fast to edit.
 
+Fixed:
+
+- `Ui::fill` inside `Ui::title_bar` did not grow where kargui draws the title bar (Windows with
+  `Options::custom_title_bar`, GNOME), so widgets meant for the right end sat next to the ones on the
+  left. It now takes the rest of the bar as in a row; the empty part still moves the window.
+
 ## 0.5.0 (2026-11-28)
 
 kargui runs on macOS (Apple Silicon), the words kargui shows itself follow the system's language
