@@ -648,6 +648,25 @@ impl<A: App> Harness<A> {
         self.shown
     }
 
+    /// The window's title: [`Options::title`](crate::Options::title) at first, then what the
+    /// view set with [`Ui::set_title`](crate::Ui::set_title).
+    ///
+    /// ```
+    /// # use kargui::{App, Ui};
+    /// # use kargui::test::Harness;
+    /// struct Doc;
+    /// impl App for Doc {
+    ///     fn view(&mut self, ui: &mut Ui) {
+    ///         ui.set_title("a.txt - Notes");
+    ///     }
+    /// }
+    /// let h = Harness::new(Doc);
+    /// assert_eq!(h.title(), "a.txt - Notes");
+    /// ```
+    pub fn title(&self) -> &str {
+        &self.rt.title
+    }
+
     /// The names a screen reader would read, in screen order.
     ///
     /// ```

@@ -28,7 +28,7 @@ missing):
   for Enter with or without Shift.
 - `Ui::set_title`: changes the window's title while the app runs (the system's title bar, taskbar
   and window switcher, kargui's own title bar, and the window's name for screen readers), for
-  example to the open document's name.
+  example to the open document's name. `Harness::title` reads it in tests.
 - Sideways scrolling: a tilting wheel, a touchpad moving sideways and Shift+wheel scroll a
   `Ui::code_editor` sideways (Windows, X11, Wayland, macOS).
 

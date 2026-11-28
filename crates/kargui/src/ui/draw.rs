@@ -1258,7 +1258,9 @@ impl Painter<'_> {
                 if *selected {
                     // 選んでいるタブは、文字の下に丸い端の短い線
                     let (w, h) = ((tw * 0.6).max(self.px(16.0)).round(), self.px(3.0));
-                    self.d.fill(Rect::new((tx + (tw - w) / 2.0).round(), r.bottom() - h, w, h), if off { t.border } else { t.accent }, h / 2.0);
+                    // ふつうのタブは見出しの真ん中（今までどおりの丸め）、閉じるボタンのある見出しは文字の真ん中
+                    let ux = if *closable { (tx + (tw - w) / 2.0).round() } else { (r.x + (r.w - w) / 2.0).round() };
+                    self.d.fill(Rect::new(ux, r.bottom() - h, w, h), if off { t.border } else { t.accent }, h / 2.0);
                 }
                 self.hit(tree, i, true, false);
                 for &c in &tree.layout[i].children {
