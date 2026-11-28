@@ -3853,6 +3853,122 @@ mod tests {
         assert_eq!(focused_name(&h).as_deref(), Some("After"));
     }
 
+    /// コードの欄の見本のアプリ（エディターのアプリ Kakeru を作る時に足した。2026-11-29）
+    #[derive(Default)]
+    struct CodeApp {
+        src: String,
+        jump: Option<std::ops::Range<usize>>,
+        caret: usize,
+        unit: Option<&'static str>,
+        colors: Vec<(std::ops::Range<usize>, crate::geom::Color)>,
+    }
+
+    impl App for CodeApp {
+        fn view(&mut self, ui: &mut Ui) {
+            let mut e = ui.code_editor(&mut self.src).hint("Code").colors(&self.colors).rows(6);
+            if let Some(u) = self.unit {
+                e = e.indent(u);
+            }
+            if let Some(r) = self.jump.take() {
+                e = e.select(r);
+            }
+            self.caret = e.caret();
+            ui.button("After");
+        }
+    }
+
+    #[test]
+    fn code_editor_indents_with_tab_keeps_the_indent_and_leaves_with_escape_then_tab() {
+        let mut h = Harness::new(CodeApp::default());
+        h.click("Code").type_text("fn main() {").press(Key::Enter).type_text("x");
+        assert_eq!(h.app().src, "fn main() {\n    x", "{{ の後の改行は 1 段深くする");
+        h.press(Key::Enter).type_text("y");
+        assert_eq!(h.app().src, "fn main() {\n    x\n    y", "字下げを引き継ぐ");
+        h.press(Key::Home).press(Key::Tab);
+        assert_eq!(h.app().src, "fn main() {\n    x\n        y");
+        assert_eq!(focused_name(&h).as_deref(), Some("Code"), "Tab は焦点を移さない");
+        h.press_with(Key::Tab, Mods::SHIFT);
+        assert_eq!(h.app().src, "fn main() {\n    x\n    y");
+        // Esc の後の Tab だけは焦点を移す（キーボードで欄から出る道）
+        h.press(Key::Escape).press(Key::Tab);
+        assert_eq!(focused_name(&h).as_deref(), Some("After"));
+        h.press_with(Key::Tab, Mods::SHIFT);
+        assert_eq!(focused_name(&h).as_deref(), Some("Code"));
+        h.press(Key::Tab);
+        assert_eq!(focused_name(&h).as_deref(), Some("Code"), "戻ってきた後の Tab はまた字下げ");
+        // F5 はアプリへ（文字は変えない）
+        let before = h.app().src.clone();
+        h.press(Key::F5);
+        assert_eq!(h.app().src, before);
+    }
+
+    #[test]
+    fn code_editor_indents_every_selected_line_with_the_chosen_unit_and_undoes_in_one_step() {
+        let mut h = Harness::new(CodeApp { unit: Some("\t"), ..Default::default() });
+        h.app_mut().src = "a\nb".into();
+        h.click("Code").press_with(Key::A, Mods::CTRL).press(Key::Tab);
+        assert_eq!(h.app().src, "\ta\n\tb");
+        h.press_with(Key::Tab, Mods::SHIFT);
+        assert_eq!(h.app().src, "a\nb");
+        h.press(Key::Tab);
+        h.press_with(Key::Z, Mods::CTRL);
+        assert_eq!(h.app().src, "a\nb", "1 回で戻る");
+    }
+
+    #[test]
+    fn code_editor_does_not_wrap_and_select_moves_the_caret_into_view() {
+        let mut h = Harness::new(CodeApp::default());
+        let long = format!("{}\nend", "x".repeat(400));
+        h.app_mut().src = long.clone();
+        h.frame();
+        let id = id_named(&h, "Code");
+        h.app_mut().jump = Some(400..400);
+        h.frame();
+        assert_eq!(h.app().caret, 400);
+        assert_eq!(focused_name(&h).as_deref(), Some("Code"), "select は焦点を欄に置く");
+        let hs = h.rt.cx.edit_scroll.get(&id).copied().unwrap_or(0.0);
+        assert!(hs > 100.0, "長い行は折り返さず、横にスクロールしてキャレットを見せる: {hs}");
+        // 折り返していれば、↓ は 1 行目の中を動く。折り返さないので 2 行目（"end"）の終わりへ
+        h.press(Key::Down);
+        assert_eq!(h.app().caret, long.len());
+        let hs = h.rt.cx.edit_scroll.get(&id).copied().unwrap_or(0.0);
+        assert_eq!(hs, 0.0, "短い行へ移ったら左へ戻る");
+        // 選んだ範囲を打った文字で置き換える
+        h.app_mut().jump = Some(401..404);
+        h.frame();
+        h.type_text("END");
+        assert_eq!(h.app().src, format!("{}\nEND", "x".repeat(400)));
+    }
+
+    #[test]
+    fn code_editor_draws_the_colors_it_is_given() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let reddish = |h: &mut Harness<CodeApp>| {
+            let img = h.render();
+            let r = h.find("Code").unwrap();
+            let mut n = 0;
+            for y in r.y as u32..r.bottom() as u32 {
+                for x in r.x as u32..r.right() as u32 {
+                    let c = img.rgb(x, y);
+                    let (rr, g, b) = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff);
+                    if rr > 150 && g < 100 && b < 100 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let mut h = Harness::new(CodeApp { src: "let value = 1;".into(), ..Default::default() });
+        h.frame();
+        assert_eq!(reddish(&mut h), 0, "色を渡さなければ赤い所は無い");
+        h.app_mut().colors = vec![(4..9, red)];
+        h.frame();
+        assert!(reddish(&mut h) > 10, "渡した範囲の字が赤くなる");
+        // ハイコントラストでは色を付けない
+        h.set_high_contrast(true);
+        assert_eq!(reddish(&mut h), 0);
+    }
+
     /// 長い文字の入った入力欄は、見えている字だけを描く。家計簿のメモに 200 万字を貼ると、全部の字を毎フレーム
     /// 描く物に入れ、何も変わらないフレームでも 160 ms かかった（2026-11-28 の X11 の記録）
     #[test]
@@ -6218,6 +6334,78 @@ mod tests {
         assert_eq!(h.app().left, 48.0);
         let n = a11y_node(&h, "Resize folders");
         assert_eq!((n.role(), n.numeric_value()), (accesskit::Role::Splitter, Some(48.0)));
+    }
+
+    /// 下の区画を保つ仕切りの見本（エディターと実行結果。Kakeru を作る時に足した）
+    struct Stacked {
+        bottom: f32,
+    }
+
+    impl App for Stacked {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.split_keep_bottom(&mut self.bottom, |ui, pane| {
+                ui.label(if pane == 0 { "Editor" } else { "Output" });
+            })
+            .label("Resize output")
+            .grow();
+        }
+    }
+
+    #[test]
+    fn split_keep_bottom_keeps_the_bottom_pane_when_the_window_grows() {
+        let mut h = Harness::with_size(Stacked { bottom: 120.0 }, 600.0, 400.0, 1.0);
+        let bar = h.find("Resize output").unwrap();
+        let out = h.find("Output").unwrap();
+        assert!(out.y >= bar.bottom());
+        assert!(h.find("Editor").unwrap().y < bar.y);
+        // 窓を高くすると、上の区画が伸び、下の区画の高さはそのまま
+        h.rt.resize(600.0, 600.0, 1.0);
+        h.frame();
+        let bar2 = h.find("Resize output").unwrap();
+        assert!((bar2.y - bar.y - 200.0).abs() <= 1.0, "{bar:?} → {bar2:?}");
+        assert_eq!(h.app().bottom, 120.0);
+        // 仕切りを上へ引くと下の区画が高くなる
+        h.drag("Resize output", 0.0, -30.0);
+        assert_eq!(h.app().bottom, 150.0);
+        // キーボード: ↑ で下の区画が 10 高く、↓ で低く、End で一番低く、Home で一番高く
+        h.press(Key::Tab);
+        assert_eq!(focused_name(&h).as_deref(), Some("Resize output"));
+        h.press(Key::Up);
+        assert_eq!(h.app().bottom, 160.0);
+        h.press(Key::Down).press(Key::Down);
+        assert_eq!(h.app().bottom, 140.0);
+        h.press(Key::End);
+        assert_eq!(h.app().bottom, 48.0);
+        h.press(Key::Home);
+        assert!(h.app().bottom > 400.0, "{}", h.app().bottom);
+    }
+
+    #[test]
+    fn code_editor_replace_changes_the_text_in_the_same_frame_as_one_undo_step() {
+        struct Commenter {
+            src: String,
+            comment: bool,
+            changes: u32,
+        }
+        impl App for Commenter {
+            fn view(&mut self, ui: &mut Ui) {
+                let mut e = ui.code_editor(&mut self.src).hint("Code");
+                if std::mem::take(&mut self.comment) {
+                    e = e.replace(0..0, "# ").replace(6..6, "# ");
+                }
+                if e.changed() {
+                    self.changes += 1;
+                }
+            }
+        }
+        let mut h = Harness::new(Commenter { src: "a = 1\nb = 2".into(), comment: false, changes: 0 });
+        h.click("Code");
+        h.app_mut().comment = true;
+        h.frame();
+        assert_eq!(h.app().src, "# a = 1\n# b = 2", "同じフレームの中で変わる");
+        assert_eq!(h.app().changes, 1, "changed() が知らせる");
+        h.press_with(Key::Z, Mods::CTRL);
+        assert_eq!(h.app().src, "a = 1\nb = 2", "1 回で戻る");
     }
 
     /// 自由に描く面の見本: 押した所に点を打つ

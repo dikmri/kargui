@@ -139,6 +139,14 @@ impl Block {
             .map(|p| (&*p.laid, p.x, p.y))
     }
 
+    /// visible と同じかたまりと、その頭の UTF-16 の位置（字ごとに色を変える時に、字の位置を全体の位置にする）
+    pub fn visible16(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> impl Iterator<Item = (&Laid, f32, f32, usize)> {
+        self.pieces
+            .iter()
+            .filter(move |p| p.x + p.ink[0] < x1 && p.x + p.ink[2] > x0 && p.y + p.ink[1] < y1 && p.y + p.ink[3] > y0)
+            .map(|p| (&*p.laid, p.x, p.y, p.start16))
+    }
+
     /// 試験用: 全部の字の形の四角（描く時と同じ丸め。x, y は並べた範囲の左上の位置）
     #[cfg(test)]
     pub fn glyph_boxes(&self, x: f32, y: f32) -> Vec<[f32; 4]> {
@@ -251,7 +259,8 @@ impl Text {
     fn make_block(&mut self, s: &str, style: TextStyle, max_width: Option<f32>, key: &LayoutKey) -> Block {
         let mode = if s.len() < LONG_TEXT {
             Mode::Whole
-        } else if max_width.is_some() {
+        } else if max_width.is_some() || s.contains('\n') {
+            // 折り返さない複数行（コードの欄）も、改行の所で分ける
             Mode::Paragraphs
         } else if s.chars().all(splittable) {
             Mode::Row

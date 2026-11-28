@@ -537,6 +537,21 @@ ui.split_top_bottom(&mut top, |ui, pane| {
 .grow();
 ```
 
+### `pub fn split_keep_bottom(&mut self, bottom: &mut f32, f: impl FnMut(&mut Ui, usize)) -> Split<'_>`
+
+Two panes, one above the other, where the bottom pane keeps its height when the window
+is resized and the top pane takes the rest: an output or terminal panel below an editor.
+Like [`Ui::split_top_bottom`], but `*bottom` is the bottom pane's height (logical
+pixels). Up and Down move the divider (Up makes the bottom pane taller). Pane 0 is the
+top one.
+
+```
+ui.split_keep_bottom(&mut output, |ui, pane| {
+    ui.label(if pane == 0 { "Editor" } else { "Output" });
+})
+.grow();
+```
+
 ### `pub fn canvas(&mut self, width: f32, height: f32, f: impl FnOnce(&mut Drawing)) -> CanvasView<'_>`
 
 A surface of `width` × `height` logical pixels to draw on with the [`Drawing`] given to `f`
@@ -1004,6 +1019,30 @@ ui.text_area(&mut message).hint("Message").rows(5).grow();
 if ui.shortcut(Key::Enter, Mods::CTRL) && !message.is_empty() {
     sent.push(std::mem::take(&mut message));
 }
+```
+
+### `pub fn code_editor(&mut self, text: &mut String) -> CodeEditor<'_>`
+
+A text field for source code. It works like [`Ui::text_area`] (typing, the input method,
+selection, copy and paste, undo and redo), with what editing code needs: a fixed-width
+font, line numbers, long lines that scroll sideways instead of wrapping, and a
+highlighted line under the caret. Tab indents (every selected line when the selection
+spans lines) and Shift+Tab outdents; Enter keeps the line's indent and adds one after
+`{`, `[`, `(` or `:`; Home goes to the first letter of the line, then to its start.
+Escape followed by Tab moves the focus on, so keyboard users can leave the field.
+
+Color the text with [`CodeEditor::colors`], read the caret with [`CodeEditor::caret`]
+and move it with [`CodeEditor::select`] (for example to jump to an error's line). Give
+each document its own field with [`Ui::keyed`], so that undo, the caret and the scroll
+position stay with the document.
+
+```
+use kargui::rgb;
+ui.keyed(doc_id, |ui| {
+    let editor = ui.code_editor(&mut source).colors(&[(0..3, rgb(0x0050a0))]).grow();
+    let line = source[..editor.caret()].matches('\n').count() + 1;
+    ui.label(format!("Line {line}"));
+});
 ```
 
 ### `pub fn slider<T: SliderValue>(&mut self, value: &mut T, range: RangeInclusive<T>) -> Slider<'_>`

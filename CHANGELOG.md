@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
+missing):
+
+- `Ui::code_editor`: a text field for source code. It works like `Ui::text_area` (typing, the
+  input method, selection, copy and paste, undo, screen readers) and adds a fixed-width font, line
+  numbers, long lines that scroll sideways instead of wrapping, and a band under the caret's line.
+  Tab indents (every selected line when the selection spans lines) and Shift+Tab outdents; Enter
+  keeps the indent and adds one after `{`, `[`, `(` or `:`; Home goes to the first letter, then to
+  the line start; Escape then Tab moves the focus on. `CodeEditor::colors` colors byte ranges (for
+  syntax highlighting), `CodeEditor::caret`, `CodeEditor::selection` and `CodeEditor::select` read
+  and move the caret, `CodeEditor::indent` sets what Tab inserts, and `CodeEditor::replace` changes
+  the text as one step that Undo takes back.
+- `Ui::split_keep_bottom`: two panes one above the other where the bottom pane keeps its height when
+  the window is resized (an output panel below an editor).
+- Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like
+  wrapped ones, so long code stays fast to edit.
+
 ## 0.5.0 (2026-11-28)
 
 kargui runs on macOS (Apple Silicon), the words kargui shows itself follow the system's language

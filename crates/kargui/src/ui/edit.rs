@@ -23,11 +23,27 @@ pub(crate) struct EditState {
     pub goal_x: Option<f32>,
     /// この欄の書体（.font() で決めた物。作るたびに忘れ、.font() が入れ直す）
     pub font: Option<crate::text::FontId>,
+    /// コードの欄の Tab が入れる物（.indent() で決めた物。作るたびに忘れ、.indent() が入れ直す。None は空白 4 つ）
+    pub indent: Option<String>,
+    /// アプリが頼んだ置き換え（CodeEditor::replace。次に欄を作る時に、元に戻すの 1 段としてまとめて当てる）
+    pub pending: Vec<(std::ops::Range<usize>, String)>,
 }
 
 /// UTF-16 の位置 i がある行の番号。折り返しの境目（前の行の終わり = 次の行の始め）は次の行にする
 pub(crate) fn line_of(lines: &[crate::text::Line], i: usize) -> usize {
     lines.iter().rposition(|l| l.start <= i).unwrap_or(0)
+}
+
+/// i（バイト）がある行の頭（改行の次）
+pub(crate) fn line_start(s: &str, i: usize) -> usize {
+    s[..i].rfind('\n').map_or(0, |p| p + 1)
+}
+
+/// a..b の範囲がかかる行の頭。b が行の頭にある時（行を丸ごと選んだ時）、その行は入れない
+fn touched_line_starts(s: &str, a: usize, b: usize) -> Vec<usize> {
+    let mut v = vec![line_start(s, a)];
+    v.extend(s[a..b].match_indices('\n').map(|(p, _)| a + p + 1).filter(|&ls| ls < b));
+    v
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -351,6 +367,125 @@ impl EditState {
         }
     }
 
+    /// コードの欄の Tab。選んだ範囲が行をまたぐ時は、その行ごとに頭へ unit を入れる。またがない時はカーソルの所に
+    /// 入れる（unit が空白だけなら、次の字下げの位置までの空白）。変えたら true
+    pub fn indent(&mut self, s: &mut String, unit: &str) -> bool {
+        let (a, b) = self.selection();
+        if s[a..b].contains('\n') {
+            let starts = touched_line_starts(s, a, b);
+            self.snapshot(s, false);
+            for &ls in starts.iter().rev() {
+                s.insert_str(ls, unit);
+            }
+            // 範囲の始めが行の頭なら動かさない（入れた字下げも選んだ範囲に入る）
+            let moved = |p: usize| p + unit.len() * starts.iter().filter(|&&ls| ls < p).count();
+            self.set_range(moved(a), moved(b));
+            return true;
+        }
+        let text = if !unit.is_empty() && unit.bytes().all(|c| c == b' ') {
+            let col = s[line_start(s, a)..a].chars().count();
+            " ".repeat(unit.len() - col % unit.len())
+        } else {
+            unit.to_string()
+        };
+        self.insert(s, &text, false)
+    }
+
+    /// コードの欄の Shift+Tab。カーソルの行（選んだ範囲が行をまたぐ時はその行ごと）の頭の字下げを 1 つ分消す
+    /// （タブなら 1 つ、空白なら unit の幅まで）。変えたら true
+    pub fn outdent(&mut self, s: &mut String, unit: &str) -> bool {
+        let (a, b) = self.selection();
+        let width = if unit.bytes().all(|c| c == b' ') && !unit.is_empty() { unit.len() } else { 4 };
+        let cuts: Vec<(usize, usize)> = touched_line_starts(s, a, b)
+            .into_iter()
+            .map(|ls| {
+                let rest = &s.as_bytes()[ls..];
+                let n = if rest.first() == Some(&b'\t') { 1 } else { rest.iter().take(width).take_while(|&&c| c == b' ').count() };
+                (ls, n)
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        if cuts.is_empty() {
+            return false;
+        }
+        self.snapshot(s, false);
+        for &(ls, n) in cuts.iter().rev() {
+            s.replace_range(ls..ls + n, "");
+        }
+        // 消した字下げの中にあった端は、行の頭へ寄せる
+        let moved = |p: usize| p - cuts.iter().map(|&(ls, n)| n.min(p.saturating_sub(ls))).sum::<usize>();
+        self.set_range(moved(a), moved(b));
+        true
+    }
+
+    /// コードの欄の Enter。改行し、今の行の字下げを引き継ぐ。行が { [ ( : で終わる時は unit を 1 つ足し、
+    /// カーソルのすぐ後ろが対の閉じかっこなら、閉じかっこを次の行へ送る
+    pub fn newline(&mut self, s: &mut String, unit: &str) -> bool {
+        let (a, b) = self.selection();
+        let ls = line_start(s, a);
+        let indent: String = s[ls..a].chars().take_while(|&c| c == ' ' || c == '\t').collect();
+        let last = s[ls..a].trim_end().chars().last();
+        let opens = matches!(last, Some('{' | '[' | '(' | ':'));
+        let closes = matches!((last, s[b..].chars().next()), (Some('{'), Some('}')) | (Some('['), Some(']')) | (Some('('), Some(')')));
+        let mut text = format!("\n{indent}");
+        if opens {
+            text.push_str(unit);
+        }
+        let caret = a + text.len();
+        if closes {
+            text.push('\n');
+            text.push_str(&indent);
+        }
+        if !self.insert(s, &text, false) {
+            return false;
+        }
+        self.cursor = caret;
+        self.anchor = caret;
+        true
+    }
+
+    /// コードの欄の Home。行の頭の空白の後ろへ動く。もうそこにある時は行の頭へ動く
+    pub fn home(&mut self, s: &str, extend: bool) {
+        let ls = line_start(s, self.cursor);
+        let first = ls + s.as_bytes()[ls..].iter().take_while(|&&c| c == b' ' || c == b'\t').count();
+        self.move_to(if self.cursor == first { ls } else { first }, extend);
+    }
+
+    /// アプリが頼んだ置き換え（pending）を当てる。範囲は頼んだ時の文字列の UTF-8 の位置で、重なる物・文字の境目に
+    /// 無い物は捨てる。まとめて元に戻せる 1 段にし、置き換えた所（最初の範囲の頭から最後の範囲の終わりまで）を選ぶ
+    pub fn apply_pending(&mut self, s: &mut String) -> bool {
+        let mut list = std::mem::take(&mut self.pending);
+        list.sort_by_key(|(r, _)| r.start);
+        let mut ok: Vec<(usize, usize, String)> = Vec::new();
+        for (r, t) in list {
+            let (a, b) = (r.start, r.end);
+            let after = ok.last().map_or(0, |o| o.1);
+            if a < after || a > b || b > s.len() || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
+                continue;
+            }
+            ok.push((a, b, t));
+        }
+        let (Some(first), Some(last)) = (ok.first().map(|o| o.0), ok.last().map(|o| o.1)) else { return false };
+        self.snapshot(s, false);
+        let grown: isize = ok.iter().map(|(a, b, t)| t.len() as isize - (b - a) as isize).sum();
+        for (a, b, t) in ok.iter().rev() {
+            s.replace_range(*a..*b, t);
+        }
+        self.anchor = first;
+        self.cursor = (last as isize + grown) as usize;
+        true
+    }
+
+    /// 選んだ範囲を a..b にする（向きは今のまま）
+    fn set_range(&mut self, a: usize, b: usize) {
+        self.last_was_typing = false;
+        if self.cursor >= self.anchor {
+            (self.anchor, self.cursor) = (a, b);
+        } else {
+            (self.cursor, self.anchor) = (a, b);
+        }
+    }
+
     pub fn select_all(&mut self, s: &str) {
         self.anchor = 0;
         self.cursor = s.len();
@@ -661,5 +796,129 @@ mod tests {
         let s = "a".repeat(300);
         assert_eq!(run_position(&text_runs(&s), 255), (1, 0));
         assert_eq!(run_position(&text_runs(""), 0), (0, 0));
+    }
+
+    /// anchor から cursor まで選んだ、複数行の欄の状態
+    fn sel(anchor: usize, cursor: usize) -> EditState {
+        EditState { cursor, anchor, multiline: true, ..Default::default() }
+    }
+
+    #[test]
+    fn tab_inserts_spaces_up_to_the_next_stop_or_the_unit_itself() {
+        let mut s = String::from("ab");
+        let mut e = sel(1, 1);
+        assert!(e.indent(&mut s, "    "));
+        assert_eq!(s, "a   b", "1 文字目からは次の 4 の倍数まで 3 つ");
+        assert_eq!((e.anchor, e.cursor), (4, 4));
+        let mut s = String::from("x");
+        let mut e = sel(0, 0);
+        assert!(e.indent(&mut s, "\t"));
+        assert_eq!(s, "\tx");
+        assert_eq!(e.cursor, 1);
+        // 1 行の中を選んでいる時は、選んだ所を置き換える
+        let mut s = String::from("abc");
+        let mut e = sel(0, 2);
+        assert!(e.indent(&mut s, "  "));
+        assert_eq!(s, "  c");
+    }
+
+    #[test]
+    fn tab_over_several_lines_indents_each_line_and_one_undo_brings_them_back() {
+        let mut s = String::from("a\nb\nc");
+        let mut e = sel(0, 3);
+        assert!(e.indent(&mut s, "  "));
+        assert_eq!(s, "  a\n  b\nc", "選びの終わりが行の頭にない行まで");
+        assert_eq!(e.selected_text(&s), "  a\n  b", "選んだ範囲は同じ行を覆い、頭の字下げも含む");
+        assert!(e.cursor > e.anchor, "向きは保つ");
+        // 終わりが行の頭にある行は字下げしない（行を丸ごと選んだ時）
+        let mut s2 = String::from("a\nb\nc");
+        let mut e2 = sel(4, 0);
+        assert!(e2.indent(&mut s2, "\t"));
+        assert_eq!(s2, "\ta\n\tb\nc");
+        assert_eq!(e2.selected_text(&s2), "\ta\n\tb\n");
+        assert!(e2.cursor < e2.anchor);
+        assert!(e.undo(&mut s));
+        assert_eq!(s, "a\nb\nc");
+    }
+
+    #[test]
+    fn shift_tab_removes_one_level_of_indent() {
+        let mut s = String::from("      x");
+        let mut e = sel(7, 7);
+        assert!(e.outdent(&mut s, "    "));
+        assert_eq!(s, "  x", "空白は unit の幅まで");
+        assert_eq!(e.cursor, 3);
+        assert!(e.outdent(&mut s, "    "));
+        assert_eq!(s, "x");
+        assert!(!e.outdent(&mut s, "    "), "字下げが無ければ何もしない");
+        let mut s = String::from("\t\ta\n  b\nc");
+        let mut e = sel(1, 7);
+        assert!(e.outdent(&mut s, "\t"));
+        assert_eq!(s, "\ta\nb\nc", "タブは 1 つ、空白は 4 つまで");
+        assert_eq!((e.anchor, e.cursor), (0, 4), "字下げの中にあった端は行の頭へ");
+    }
+
+    #[test]
+    fn enter_keeps_the_indent_and_opens_a_block_after_a_bracket() {
+        let mut s = String::from("    foo");
+        let mut e = sel(7, 7);
+        assert!(e.newline(&mut s, "    "));
+        assert_eq!(s, "    foo\n    ");
+        assert_eq!(e.cursor, s.len());
+        let mut s = String::from("if x {");
+        let mut e = sel(6, 6);
+        e.newline(&mut s, "  ");
+        assert_eq!(s, "if x {\n  ");
+        let mut s = String::from("  f() {}");
+        let mut e = sel(7, 7);
+        e.newline(&mut s, "  ");
+        assert_eq!(s, "  f() {\n    \n  }", "閉じかっこは次の行へ");
+        assert_eq!(e.cursor, "  f() {\n    ".len());
+        let mut s = String::from("def f():");
+        let mut e = sel(8, 8);
+        e.newline(&mut s, "    ");
+        assert_eq!(s, "def f():\n    ");
+        // 字下げの途中なら、カーソルより前の空白だけを引き継ぐ
+        let mut s = String::from("    x");
+        let mut e = sel(2, 2);
+        e.newline(&mut s, "    ");
+        assert_eq!(s, "  \n    x");
+        assert!(e.undo(&mut s));
+        assert_eq!(s, "    x", "1 回で戻る");
+    }
+
+    #[test]
+    fn pending_replacements_apply_together_as_one_undo_step() {
+        let mut s = String::from("a = 1\nb = 2\nc = 3");
+        let mut e = sel(0, 0);
+        e.pending.push((6..6, "// ".into()));
+        e.pending.push((0..0, "// ".into()));
+        assert!(e.apply_pending(&mut s));
+        assert_eq!(s, "// a = 1\n// b = 2\nc = 3", "範囲は頼んだ時の文字列の位置。順は問わない");
+        assert_eq!(e.selected_text(&s), "// a = 1\n// ", "置き換えた所を選ぶ");
+        assert!(e.pending.is_empty());
+        assert!(!e.apply_pending(&mut s), "頼みが無ければ何もしない");
+        // 重なる物と文字の境目に無い物は捨てる
+        let mut t = String::from("日本");
+        let mut e2 = sel(0, 0);
+        e2.pending.push((1..2, "x".into()));
+        e2.pending.push((0..3, "に".into()));
+        e2.pending.push((2..6, "y".into()));
+        assert!(e2.apply_pending(&mut t));
+        assert_eq!(t, "に本");
+        assert!(e.undo(&mut s));
+        assert_eq!(s, "a = 1\nb = 2\nc = 3", "1 回で戻る");
+    }
+
+    #[test]
+    fn home_goes_to_the_first_letter_then_to_the_line_start() {
+        let s = "a\n    foo";
+        let mut e = sel(9, 9);
+        e.home(s, false);
+        assert_eq!(e.cursor, 6);
+        e.home(s, false);
+        assert_eq!(e.cursor, 2);
+        e.home(s, true);
+        assert_eq!((e.anchor, e.cursor), (2, 6));
     }
 }
