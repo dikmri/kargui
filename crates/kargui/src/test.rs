@@ -5162,6 +5162,42 @@ mod tests {
         assert_eq!(h.app().news, 1);
     }
 
+    /// 題の帯で fill を使うアプリ（Kakeru: 左にメニュー、右に実行のボタン）
+    struct Spread;
+
+    impl App for Spread {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.title_bar(|ui| {
+                ui.button("Menu");
+                ui.fill();
+                ui.button("Run");
+            });
+            ui.label("Body");
+        }
+    }
+
+    #[test]
+    fn fill_in_the_title_bar_pushes_widgets_to_the_right_as_in_a_row() {
+        // Kakeru を作る中で見つけた（2026-11-29）: 帯を kargui が描く時、fill が広がらず Run が Menu のすぐ右に並んだ
+        use crate::ui::context::{Csd, CsdButton as B, CsdRequest as R};
+        for windows in [true, false] {
+            let mut h = Harness::new(Spread);
+            h.rt.cx.csd = Some(Csd { title: "T".into(), focused: true, maximized: false, tiled: false, left: vec![], right: vec![B::Minimize, B::Maximize, B::Close], windows });
+            h.frame();
+            let (menu, run, min) = (h.find("Menu").unwrap(), h.find("Run").unwrap(), h.find("Minimize").unwrap());
+            assert!(menu.x < 30.0, "{menu:?}");
+            assert!(run.x > 600.0 && run.x + run.w <= min.x, "fill は窓のボタンの手前まで押す（windows={windows}）: {run:?} {min:?}");
+            // 間の何も無い所は、今までどおり窓をつかむ所
+            let (x, y) = ((menu.x + menu.w + run.x) / 2.0, 20.0);
+            h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }, Event::PointerMove { x: x + 20.0, y }]);
+            assert_eq!(h.rt.cx.csd_request.take(), Some(R::Move), "windows={windows}");
+            h.send(vec![Event::PointerUp { x: x + 20.0, y }]);
+        }
+        // 帯を描かない所（合成や OS が描く時）は、ふつうの行と同じ
+        let h = Harness::new(Spread);
+        assert!(h.find("Run").unwrap().x > 600.0);
+    }
+
     #[test]
     fn windows_style_title_bar_puts_square_buttons_at_the_right_end() {
         use crate::ui::context::{Csd, CsdButton as B, CsdRequest as R};

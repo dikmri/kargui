@@ -543,6 +543,13 @@ impl<'a> Ui<'a> {
         } else {
             self.tree.layout[title].width = fill;
         }
+        // アプリが帯の中で Ui::fill を使った時は、ふつうの行と同じく部品を入れる所が残りを取る（fill の空きも、何も無い
+        // 所として窓をつかめる）。取らないと fill が広がらず、右へ押したい部品が左に詰まる
+        let layout = &self.tree.layout;
+        if layout[slot].children.iter().any(|&c| matches!(layout[c].width, Size::Fill(_))) {
+            self.tree.layout[slot].width = fill;
+            self.tree.layout[title].width = Size::Auto;
+        }
         if csd.windows {
             // 左の端から少し空ける
             let inset = self.px(12.0);
