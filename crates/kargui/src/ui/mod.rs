@@ -185,8 +185,10 @@ pub(crate) enum Kind {
     DockGrip { resize: bool },
     /// タブの見出しの列
     TabList,
-    /// タブの見出し
-    Tab { text: String, selected: bool },
+    /// タブの見出し（closable は中に閉じるボタンを持つ。Ui::closable_tabs）
+    Tab { text: String, selected: bool, closable: bool },
+    /// タブの見出しの中の閉じるボタン
+    TabClose,
     /// タブの中身
     TabPanel,
     /// 数の入力欄（text は欄に出す文字。value・min・max・step は読み上げにも渡す）
@@ -1282,13 +1284,13 @@ impl<'a> Ui<'a> {
     #[track_caller]
     pub fn password(&mut self, text: &mut String) -> TextInput<'_> {
         let (idx, id) = self.add(Kind::TextInput { value: String::new(), hint: String::new(), password: true, font: None }, Dir::Leaf);
-        let (changed, submitted) = self.edit(id, text, Field::Password);
+        let (changed, submit) = self.edit(id, text, Field::Password);
         if let Kind::TextInput { value, .. } = &mut self.tree.info[idx].kind {
             *value = text.clone();
         }
         self.forget_field_font(id);
         let composing = (self.cx.focus == Some(id) && !self.cx.preedit.is_empty()).then(|| self.cx.preedit.clone());
-        TextInput { h: self.handle(idx, id), changed, submitted, composing }
+        TextInput { h: self.handle(idx, id), changed, submit, composing }
     }
 
     /// A drop-down: a field showing the selected option; clicking it opens the list of options
@@ -1639,10 +1641,39 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn tabs<T: Copy + PartialEq>(&mut self, value: &mut T, tabs: &[(T, &str)], panel: impl FnOnce(&mut Ui, T)) -> Tabs<'_> {
+        self.tabs_impl(value, tabs, false, panel)
+    }
+
+    /// Tabs with a close button inside each heading, for documents: like [`Ui::tabs`], and
+    /// [`Tabs::closed`] tells which tab's close button was clicked (remove it from your list).
+    /// Keyboard: Delete on a heading closes it as well. The close buttons are not Tab stops;
+    /// screen readers hear them as buttons named "Close" and the tab's name.
+    ///
+    /// ```
+    /// # let mut docs = vec![(1u32, "a.txt".to_string()), (2, "b.txt".to_string())];
+    /// # let mut current = 1u32;
+    /// # kargui::test::example(|ui| {
+    /// let heads: Vec<(u32, &str)> = docs.iter().map(|(id, name)| (*id, name.as_str())).collect();
+    /// let tabs = ui.closable_tabs(&mut current, &heads, |ui, id| {
+    ///     ui.label(format!("Document {id}"));
+    /// });
+    /// if let Some(k) = tabs.closed() {
+    ///     docs.remove(k);
+    /// }
+    /// # });
+    /// ```
+    #[track_caller]
+    pub fn closable_tabs<T: Copy + PartialEq>(&mut self, value: &mut T, tabs: &[(T, &str)], panel: impl FnOnce(&mut Ui, T)) -> Tabs<'_> {
+        self.tabs_impl(value, tabs, true, panel)
+    }
+
+    #[track_caller]
+    fn tabs_impl<T: Copy + PartialEq>(&mut self, value: &mut T, tabs: &[(T, &str)], closable: bool, panel: impl FnOnce(&mut Ui, T)) -> Tabs<'_> {
         let (idx, id) = self.add(Kind::Tabs, Dir::Column);
         self.tree.layout[idx].align = Align::Stretch;
         let current = tabs.iter().position(|(v, _)| v == value);
         let mut picked = None;
+        let mut closed = None;
         let mut heads = Vec::with_capacity(tabs.len());
         {
             let mut ui = self.child(idx);
@@ -1652,12 +1683,33 @@ impl<'a> Ui<'a> {
             let mut row = ui.child(list);
             for (k, (_, label)) in tabs.iter().enumerate() {
                 row.salt = hash_of(k);
-                let (ti, tid) = row.add(Kind::Tab { text: label.to_string(), selected: Some(k) == current }, Dir::Leaf);
+                let (ti, tid) = row.add(Kind::Tab { text: label.to_string(), selected: Some(k) == current, closable }, if closable { Dir::Row } else { Dir::Leaf });
                 // Tab は選んでいるタブにだけ止まる（選んでいる物が無ければ最初）
                 row.tree.info[ti].skip_tab = Some(k) != current.or(Some(0));
                 heads.push(tid);
                 if !row.disabled && row.cx.clicked == Some(tid) {
                     picked = Some(k);
+                }
+                if closable {
+                    // 見出しの中: 左に文字の分の空き（文字は見出しが描く）、右に閉じるボタン
+                    let style = crate::text::TextStyle { size: row.px(TextKind::Body.size()), bold: true, font: row.cx.font };
+                    let text_w = row.cx.text.layout(label, style, None).width.ceil();
+                    let (pad, h) = (row.px(6.0), row.px(38.0));
+                    {
+                        let l = &mut row.tree.layout[ti];
+                        l.pad = (pad, 0.0);
+                        l.gap = 0.0;
+                        l.height = Size::Fixed(h);
+                        l.align = Align::Center;
+                    }
+                    let mut head = row.child(ti);
+                    let (sp, _) = head.add(Kind::Space, Dir::Leaf);
+                    head.tree.layout[sp].width = Size::Fixed(pad + text_w + pad);
+                    let (ci, cid) = head.add(Kind::TabClose, Dir::Leaf);
+                    head.tree.info[ci].label = Some(head.cx.locale.words().close_named(label));
+                    if !head.disabled && head.cx.clicked == Some(cid) {
+                        closed = Some(k);
+                    }
                 }
             }
         }
@@ -1699,6 +1751,16 @@ impl<'a> Ui<'a> {
                     cx.focus = Some(heads[next]);
                     cx.focus_visible = true;
                 }
+                // 閉じられるタブ: 見出しで Delete を押すと閉じる（Delete は部品でなくアプリへ回るキーなので、ここで取る）
+                if closable {
+                    cx.app_keys.retain(|&(k, m)| {
+                        let hit = k == Key::Delete && m == Mods::NONE;
+                        if hit {
+                            closed = Some(at);
+                        }
+                        !hit
+                    });
+                }
             }
             // 中に焦点がある時: Ctrl+Tab・Ctrl+PageDown で次、Ctrl+Shift+Tab・Ctrl+PageUp で前
             let within = cx.focus.is_some_and(|f| descends(self.tree, idx, f));
@@ -1729,7 +1791,10 @@ impl<'a> Ui<'a> {
         if let Some(k) = picked {
             *value = tabs[k].0;
         }
-        Tabs { h: self.handle(idx, id), changed }
+        if let Some(k) = closed {
+            crate::log::event("tabs.close", &format!("index={k}"), "clicked");
+        }
+        Tabs { h: self.handle(idx, id), changed, closed }
     }
 
     /// A field for a number between the ends of `range`, with small buttons to step it up and
@@ -1855,8 +1920,8 @@ impl<'a> Ui<'a> {
                 }
             }
             if focused {
-                let (_, submitted) = self.edit(id, &mut text, Field::Line);
-                if submitted {
+                let (_, submit) = self.edit(id, &mut text, Field::Line);
+                if submit.is_some() {
                     if let Some(n) = parse_number(&text) {
                         v = fit(n);
                     }
@@ -3341,13 +3406,13 @@ impl<'a> Ui<'a> {
     #[track_caller]
     pub fn text_input(&mut self, text: &mut String) -> TextInput<'_> {
         let (idx, id) = self.add(Kind::TextInput { value: String::new(), hint: String::new(), password: false, font: None }, Dir::Leaf);
-        let (changed, submitted) = self.edit(id, text, Field::Line);
+        let (changed, submit) = self.edit(id, text, Field::Line);
         if let Kind::TextInput { value, .. } = &mut self.tree.info[idx].kind {
             *value = text.clone();
         }
         self.forget_field_font(id);
         let composing = (self.cx.focus == Some(id) && !self.cx.preedit.is_empty()).then(|| self.cx.preedit.clone());
-        TextInput { h: self.handle(idx, id), changed, submitted, composing }
+        TextInput { h: self.handle(idx, id), changed, submit, composing }
     }
 
     /// A text field for several lines (notes, messages). Enter starts a new line; Ctrl+Enter is
@@ -3451,17 +3516,18 @@ impl<'a> Ui<'a> {
     }
 
     /// 焦点のある入力欄に、この回の入力を当てる。(変わったか, 送信したか)
-    fn edit(&mut self, id: Id, s: &mut String, field: Field) -> (bool, bool) {
+    fn edit(&mut self, id: Id, s: &mut String, field: Field) -> (bool, Option<Mods>) {
         let code = field == Field::Code;
         let multiline = field == Field::Area || code;
         let password = field == Field::Password;
         // 上下の移動と Home・End で並べ直す時の折り返しの幅（コードの欄は折り返さない）
         let wrap = |w: f32| (!code).then_some(w);
         if self.disabled {
-            return (false, false);
+            return (false, None);
         }
         let before = s.clone();
-        let mut submitted = false;
+        // Enter を押した時の修飾キー（送信したか）
+        let mut submitted: Option<Mods> = None;
         let font = self.cx.edits.get(&id).and_then(|e| e.font).unwrap_or(self.cx.font);
         let style = crate::text::TextStyle { size: self.px(TextKind::Body.size()), bold: false, font };
         self.cx.edits.entry(id).or_default().clamp(s);
@@ -3507,7 +3573,7 @@ impl<'a> Ui<'a> {
             }
         }
         if self.cx.focus != Some(id) {
-            return (false, false);
+            return (false, None);
         }
         let keys = std::mem::take(&mut self.cx.keys);
         let cx = &mut *self.cx;
@@ -3571,7 +3637,7 @@ impl<'a> Ui<'a> {
                             st.move_to(edit::byte_of(s, to), mods.shift);
                         }
                     }
-                    Key::Enter => submitted = true,
+                    Key::Enter => submitted = Some(mods),
                     Key::Backspace => {
                         st.backspace(s, mods.ctrl);
                     }
@@ -3743,6 +3809,25 @@ impl<'a> Ui<'a> {
     /// ```
     pub fn dark(&self) -> bool {
         self.cx.dark
+    }
+
+    /// Changes the window's title: what the system shows in the title bar, the taskbar and the
+    /// window switcher, what kargui shows in its own title bar, and the window's name for screen
+    /// readers. Use it for the open document's name. Calling it in every frame with the same title
+    /// does nothing.
+    ///
+    /// ```
+    /// # let (name, edited) = ("notes.txt", true);
+    /// # kargui::test::example(|ui| {
+    /// ui.set_title(if edited { format!("● {name} - Editor") } else { format!("{name} - Editor") });
+    /// # });
+    /// ```
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        let title = title.into();
+        if title != self.cx.title {
+            self.cx.title = title.clone();
+            self.cx.title_request = Some(title);
+        }
     }
 
     /// Switches between dark and light mode.
@@ -5120,7 +5205,8 @@ impl Slider<'_> {
 pub struct TextInput<'t> {
     h: Handle<'t>,
     changed: bool,
-    submitted: bool,
+    /// Enter を押した時の修飾キー（押していなければ None）
+    submit: Option<Mods>,
     composing: Option<String>,
 }
 
@@ -5185,7 +5271,8 @@ impl TextInput<'_> {
     pub fn changed(&self) -> bool {
         self.changed
     }
-    /// Whether Enter was pressed (not the Enter that commits an input method conversion).
+    /// Whether Enter was pressed (not the Enter that commits an input method conversion), with
+    /// or without Shift. Use [`TextInput::submitted_with`] to tell Shift+Enter apart.
     ///
     /// ```
     /// # let mut query = String::new();
@@ -5196,7 +5283,26 @@ impl TextInput<'_> {
     /// # });
     /// ```
     pub fn submitted(&self) -> bool {
-        self.submitted
+        self.submit.is_some()
+    }
+    /// Whether Enter was pressed with exactly the modifier keys `mods`, for example Shift+Enter
+    /// to go back to the previous match in a search field. (Ctrl+Enter and Alt+Enter are not
+    /// kept by the field; ask [`Ui::shortcut`] for them.)
+    ///
+    /// ```
+    /// use kargui::Mods;
+    /// # let mut query = String::new();
+    /// # kargui::test::example(|ui| {
+    /// let field = ui.text_input(&mut query).hint("Search");
+    /// if field.submitted_with(Mods::SHIFT) {
+    ///     // go to the previous match
+    /// } else if field.submitted() {
+    ///     // go to the next match
+    /// }
+    /// # });
+    /// ```
+    pub fn submitted_with(&self, mods: Mods) -> bool {
+        self.submit == Some(mods)
     }
     /// The text the input method is composing, if any (shown underlined in the field, not yet in the value).
     ///
@@ -6166,6 +6272,8 @@ fn descends(tree: &Tree, a: usize, id: Id) -> bool {
 pub struct Tabs<'t> {
     h: Handle<'t>,
     changed: bool,
+    /// 閉じるボタンを押したタブ（Ui::closable_tabs）
+    closed: Option<usize>,
 }
 
 common!(Tabs, " # let mut tab = 0;", "tabs(&mut tab, &[(0, \"One\"), (1, \"Two\")], |ui, _| { ui.label(\"Text\"); })");
@@ -6183,6 +6291,23 @@ impl Tabs<'_> {
     /// ```
     pub fn changed(&self) -> bool {
         self.changed
+    }
+    /// The index (in the list given to [`Ui::closable_tabs`]) of the tab whose close button was
+    /// clicked, or whose heading got Delete, in this frame. Remove the tab from your list; ask
+    /// first if it holds unsaved work.
+    ///
+    /// ```
+    /// # let mut names = vec!["a.txt", "b.txt"];
+    /// # let mut current = 0usize;
+    /// # kargui::test::example(|ui| {
+    /// let heads: Vec<(usize, &str)> = names.iter().enumerate().map(|(i, n)| (i, *n)).collect();
+    /// if let Some(k) = ui.closable_tabs(&mut current, &heads, |ui, _| { ui.label("Text"); }).closed() {
+    ///     names.remove(k);
+    /// }
+    /// # });
+    /// ```
+    pub fn closed(&self) -> Option<usize> {
+        self.closed
     }
 }
 

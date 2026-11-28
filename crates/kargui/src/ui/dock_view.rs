@@ -335,7 +335,7 @@ impl<'a> Ui<'a> {
             let mut row = ui.child(list);
             for (k, panel) in panels.iter().enumerate() {
                 let title = (st.title)(panel);
-                let (ti, tid) = row.push(heads[k], Kind::Tab { text: title.clone(), selected: k == picked }, Dir::Leaf);
+                let (ti, tid) = row.push(heads[k], Kind::Tab { text: title.clone(), selected: k == picked, closable: false }, Dir::Leaf);
                 // Tab は選んでいるタブにだけ止まる
                 row.tree.info[ti].skip_tab = k != picked;
                 let others: Vec<(K, String)> = st.names.iter().filter(|(p, _)| !panels.contains(p)).cloned().collect();

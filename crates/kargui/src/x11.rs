@@ -1447,11 +1447,22 @@ impl State {
                 log::event("context_menu", &format!("x={x} y={y}"), "sent");
                 w.push(Event::ContextMenu { x, y });
             }
-            // ホイールは 1 刻みが 1 回の押し（4 が上、5 が下）
+            // ホイールは 1 刻みが 1 回の押し（4 が上、5 が下。Shift を押していれば横）
             (4, true) | (5, true) => {
-                let dy = if button == 4 { -WHEEL_STEP } else { WHEEL_STEP };
-                log::event("wheel", &format!("button={button} x={x} y={y}"), &format!("dy={dy:.1}"));
-                w.push(Event::Wheel { x, y, dy });
+                let d = if button == 4 { -WHEEL_STEP } else { WHEEL_STEP };
+                if shift {
+                    log::event("hwheel", &format!("button={button} x={x} y={y} shift=true"), &format!("dx={d:.1}"));
+                    w.push(Event::HWheel { x, y, dx: d });
+                } else {
+                    log::event("wheel", &format!("button={button} x={x} y={y}"), &format!("dy={d:.1}"));
+                    w.push(Event::Wheel { x, y, dy: d });
+                }
+            }
+            // 横のホイール（6 が左、7 が右）
+            (6, true) | (7, true) => {
+                let dx = if button == 6 { -WHEEL_STEP } else { WHEEL_STEP };
+                log::event("hwheel", &format!("button={button} x={x} y={y}"), &format!("dx={dx:.1}"));
+                w.push(Event::HWheel { x, y, dx });
             }
             _ => {}
         }
@@ -1471,6 +1482,7 @@ impl State {
         let (id, is_main) = (w.id, w.key.is_none());
         let quit = std::mem::take(&mut w.rt.cx.quit);
         let dialog = w.rt.cx.file_dialog_request.take();
+        let title = w.rt.cx.title_request.take();
         let requested = is_main.then(|| w.rt.cx.windows.clone());
         let tray = is_main.then(|| w.rt.cx.tray.clone());
         let show = w.rt.cx.show_request.take();
@@ -1491,6 +1503,14 @@ impl State {
         }
         if let Some((key, d)) = dialog {
             self.open_file_dialog(id, key, d);
+        }
+        // 窓の題（Ui::set_title）
+        if let Some(t) = title {
+            let a = self.atoms;
+            let r = self.conn.change_property8(PropMode::REPLACE, id, a._NET_WM_NAME, a.UTF8_STRING, t.as_bytes());
+            let _ = self.conn.change_property8(PropMode::REPLACE, id, AtomEnum::WM_NAME, AtomEnum::STRING, t.as_bytes());
+            let _ = self.conn.flush();
+            log::event("window.title", &t, &format!("ok={}", r.is_ok()));
         }
         if let Some(t) = tray {
             self.sync_tray(t);

@@ -1501,6 +1501,12 @@ fn frame(w: &mut Window, app: &mut dyn App, started: Instant) -> bool {
         log::event("file_dialog.request", &format!("key={key} save={} multiple={}", d.save, d.multiple), "show at the top of the loop");
         w.pending_dialog = Some((key, d));
     }
+    // 窓の題（Ui::set_title）。kargui が描く題の帯は w.title から作る
+    if let Some(t) = w.rt.cx.title_request.take() {
+        w.ns.setTitle(&NSString::from_str(&t));
+        log::event("window.title", &t, "setTitle");
+        w.title = t;
+    }
     // 窓を隠す・出す（Ui::hide_window・show_window。トレイに隠れるアプリなど）
     if let Some(show) = w.rt.cx.show_request.take() {
         if show {
@@ -1650,6 +1656,12 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
             if dy != 0.0 && inside(w, x, y) {
                 log::event("wheel", &format!("x={x:.0} y={y:.0} precise={}", ev.hasPreciseScrollingDeltas()), &format!("dy={dy:.1}"));
                 w.push(Event::Wheel { x, y, dy });
+            }
+            // 横（タッチパッドの横の動き。Shift+ホイールは AppKit が横の量にして送る）。右へが正
+            let dx = if ev.hasPreciseScrollingDeltas() { -ev.scrollingDeltaX() as f32 } else { -ev.deltaX() as f32 * WHEEL_STEP };
+            if dx != 0.0 && inside(w, x, y) {
+                log::event("hwheel", &format!("x={x:.0} y={y:.0} precise={}", ev.hasPreciseScrollingDeltas()), &format!("dx={dx:.1}"));
+                w.push(Event::HWheel { x, y, dx });
             }
             true
         }

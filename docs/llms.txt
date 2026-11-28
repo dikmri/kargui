@@ -452,6 +452,23 @@ ui.tabs(&mut page, &[(Page::General, "General"), (Page::Advanced, "Advanced")], 
 });
 ```
 
+### `pub fn closable_tabs<T: Copy + PartialEq>(&mut self, value: &mut T, tabs: &[(T, &str)], panel: impl FnOnce(&mut Ui, T)) -> Tabs<'_>`
+
+Tabs with a close button inside each heading, for documents: like [`Ui::tabs`], and
+[`Tabs::closed`] tells which tab's close button was clicked (remove it from your list).
+Keyboard: Delete on a heading closes it as well. The close buttons are not Tab stops;
+screen readers hear them as buttons named "Close" and the tab's name.
+
+```
+let heads: Vec<(u32, &str)> = docs.iter().map(|(id, name)| (*id, name.as_str())).collect();
+let tabs = ui.closable_tabs(&mut current, &heads, |ui, id| {
+    ui.label(format!("Document {id}"));
+});
+if let Some(k) = tabs.closed() {
+    docs.remove(k);
+}
+```
+
 ### `pub fn number<T: SliderValue>(&mut self, value: &mut T, range: RangeInclusive<T>) -> NumberInput<'_>`
 
 A field for a number between the ends of `range`, with small buttons to step it up and
@@ -1117,6 +1134,17 @@ let label = if ui.dark() { "Light mode" } else { "Dark mode" };
 ui.button(label);
 ```
 
+### `pub fn set_title(&mut self, title: impl Into<String>)`
+
+Changes the window's title: what the system shows in the title bar, the taskbar and the
+window switcher, what kargui shows in its own title bar, and the window's name for screen
+readers. Use it for the open document's name. Calling it in every frame with the same title
+does nothing.
+
+```
+ui.set_title(if edited { format!("● {name} - Editor") } else { format!("{name} - Editor") });
+```
+
 ### `pub fn set_dark(&mut self, dark: bool)`
 
 Switches between dark and light mode.
@@ -1718,11 +1746,28 @@ if ui.text_input(&mut query).hint("Search").changed() {
 
 ### `pub fn submitted(&self) -> bool`
 
-Whether Enter was pressed (not the Enter that commits an input method conversion).
+Whether Enter was pressed (not the Enter that commits an input method conversion), with
+or without Shift. Use [`TextInput::submitted_with`] to tell Shift+Enter apart.
 
 ```
 if ui.text_input(&mut query).submitted() {
     // Enter was pressed
+}
+```
+
+### `pub fn submitted_with(&self, mods: Mods) -> bool`
+
+Whether Enter was pressed with exactly the modifier keys `mods`, for example Shift+Enter
+to go back to the previous match in a search field. (Ctrl+Enter and Alt+Enter are not
+kept by the field; ask [`Ui::shortcut`] for them.)
+
+```
+use kargui::Mods;
+let field = ui.text_input(&mut query).hint("Search");
+if field.submitted_with(Mods::SHIFT) {
+    // go to the previous match
+} else if field.submitted() {
+    // go to the next match
 }
 ```
 

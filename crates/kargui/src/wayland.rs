@@ -583,6 +583,9 @@ struct State {
     axis_source: Option<wl_pointer::AxisSource>,
     axis_value: f64,
     axis_value120: i32,
+    /// 横の軸の量（縦と同じく frame でまとめる）
+    axis_h_value: f64,
+    axis_h_value120: i32,
     started: Instant,
 }
 
@@ -1212,6 +1215,12 @@ impl State {
         let quit = std::mem::take(&mut w.rt.cx.quit);
         let dialog = w.rt.cx.file_dialog_request.take();
         let title_bar = w.rt.cx.csd_request.take();
+        // 窓の題（Ui::set_title）。kargui が描く題の帯は w.title から作る
+        if let Some(t) = w.rt.cx.title_request.take() {
+            w.toplevel.set_title(t.clone());
+            log::event("window.title", &t, "set_title");
+            w.title = t;
+        }
         let requested = is_main.then(|| w.rt.cx.windows.clone());
         let tray = is_main.then(|| w.rt.cx.tray.clone());
         let show = w.rt.cx.show_request.take();
@@ -1373,6 +1382,8 @@ pub(crate) fn run(options: Options, app: Box<dyn App>) -> Result<(), crate::Erro
         axis_source: None,
         axis_value: 0.0,
         axis_value120: 0,
+        axis_h_value: 0.0,
+        axis_h_value120: 0,
         started,
     };
     if st.xkb.is_none() {
@@ -1745,18 +1756,34 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
                 st.axis_value += value;
             }
+            wl_pointer::Event::AxisValue120 { axis: WEnum::Value(wl_pointer::Axis::HorizontalScroll), value120 } => {
+                st.axis_h_value120 += value120;
+            }
+            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::HorizontalScroll), value, .. } => {
+                st.axis_h_value += value;
+            }
             // 1 まとまりの終わり: ホイールは刻み（1 刻み 96）、タッチパッドはなめらかな量を物理ピクセルにして渡す
             wl_pointer::Event::Frame => {
                 let source = st.axis_source.take();
                 let (v120, value) = (std::mem::take(&mut st.axis_value120), std::mem::take(&mut st.axis_value));
+                let (h120, hvalue) = (std::mem::take(&mut st.axis_h_value120), std::mem::take(&mut st.axis_h_value));
                 let s = st.pointer_scale();
-                let dy = if v120 != 0 { v120 as f32 / 120.0 * WHEEL_STEP } else { value as f32 * s };
-                if dy != 0.0
-                    && let Some(i) = st.pointer_index()
-                {
+                let mut dy = if v120 != 0 { v120 as f32 / 120.0 * WHEEL_STEP } else { value as f32 * s };
+                let mut dx = if h120 != 0 { h120 as f32 / 120.0 * WHEEL_STEP } else { hvalue as f32 * s };
+                // Shift+ホイールは横（コードの欄など）
+                if st.mods().shift && dx == 0.0 {
+                    (dx, dy) = (dy, 0.0);
+                }
+                if let Some(i) = st.pointer_index() {
                     let (x, y) = (st.px, st.py);
-                    log::event("wheel", &format!("source={source:?} value120={v120} value={value:.2} x={x} y={y}"), &format!("dy={dy:.1}"));
-                    st.windows[i].push(Event::Wheel { x, y, dy });
+                    if dy != 0.0 {
+                        log::event("wheel", &format!("source={source:?} value120={v120} value={value:.2} x={x} y={y}"), &format!("dy={dy:.1}"));
+                        st.windows[i].push(Event::Wheel { x, y, dy });
+                    }
+                    if dx != 0.0 {
+                        log::event("hwheel", &format!("source={source:?} value120={h120} value={hvalue:.2} x={x} y={y}"), &format!("dx={dx:.1}"));
+                        st.windows[i].push(Event::HWheel { x, y, dx });
+                    }
                 }
             }
             _ => {}

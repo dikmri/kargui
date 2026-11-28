@@ -150,6 +150,7 @@ fn intrinsic(cx: &mut Context, kind: &Kind, max_w: Option<f32>) -> Option<(f32, 
             (laid.width.ceil() + 2.0 * p(12.0), p(38.0))
         }
         Kind::SpinButton { .. } => (p(28.0), p(24.0)),
+        Kind::TabClose => (p(22.0), p(22.0)),
         // 大きさは作る時に決める
         Kind::Splitter { .. } | Kind::Canvas { .. } | Kind::ColumnGrip | Kind::DockGrip { .. } => (0.0, 0.0),
         Kind::DateField { .. } => (p(160.0), p(sz::INPUT_H)),
@@ -1235,7 +1236,7 @@ impl Painter<'_> {
                 }
                 self.toolbar = was;
             }
-            Kind::Tab { text, selected } => {
+            Kind::Tab { text, selected, closable } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
                 let radius = self.px(4.0);
@@ -1251,13 +1252,30 @@ impl Painter<'_> {
                 } else {
                     t.weak_text
                 };
-                put(self.d, &laid, (r.x + (r.w - laid.width) / 2.0).round(), (body.y + (body.h - laid.height) / 2.0).round(), color);
+                // 閉じるボタンを持つ見出しは、文字を左（閉じるボタンの手前）に置く
+                let (tx, tw) = if *closable { ((r.x + self.px(12.0)).round(), laid.width) } else { ((r.x + (r.w - laid.width) / 2.0).round(), laid.width) };
+                put(self.d, &laid, tx, (body.y + (body.h - laid.height) / 2.0).round(), color);
                 if *selected {
-                    // 選んでいるタブは、下に丸い端の短い線
-                    let (w, h) = ((laid.width * 0.6).max(self.px(16.0)).round(), self.px(3.0));
-                    self.d.fill(Rect::new((r.x + (r.w - w) / 2.0).round(), r.bottom() - h, w, h), if off { t.border } else { t.accent }, h / 2.0);
+                    // 選んでいるタブは、文字の下に丸い端の短い線
+                    let (w, h) = ((tw * 0.6).max(self.px(16.0)).round(), self.px(3.0));
+                    self.d.fill(Rect::new((tx + (tw - w) / 2.0).round(), r.bottom() - h, w, h), if off { t.border } else { t.accent }, h / 2.0);
                 }
                 self.hit(tree, i, true, false);
+                for &c in &tree.layout[i].children {
+                    self.node(tree, c);
+                }
+            }
+            Kind::TabClose => {
+                let t = self.cx.theme.clone();
+                let off = tree.info[i].disabled;
+                let hover = !off && self.cx.hover == Some(id);
+                if hover {
+                    self.d.fill(r, if self.cx.pressed == Some(id) { t.button_pressed } else { t.button_hover }, self.px(4.0));
+                }
+                let s = self.px(14.0);
+                let color = if off { t.done_text } else if hover || self.cx.high_contrast { t.text } else { t.weak_text };
+                self.icon(Icon::Close, (r.x + (r.w - s) / 2.0).round(), (r.y + (r.h - s) / 2.0).round(), s, color);
+                self.hit(tree, i, false, false);
             }
             Kind::NumberInput { text, step, .. } => {
                 self.prev.steps.insert(id, *step);

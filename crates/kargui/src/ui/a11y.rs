@@ -169,7 +169,7 @@ pub(crate) fn build(tree: &Tree, cx: &Context, title: &str, warned: &mut HashSet
                 n.set_value(text.clone());
                 n
             }
-            Kind::Button { .. } | Kind::CaptionButton { .. } => {
+            Kind::Button { .. } | Kind::CaptionButton { .. } | Kind::TabClose => {
                 let mut n = Node::new(Role::Button);
                 n.add_action(Action::Click);
                 n.add_action(Action::Focus);

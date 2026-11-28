@@ -3941,6 +3941,34 @@ mod tests {
     }
 
     #[test]
+    fn submitted_with_tells_shift_enter_from_enter() {
+        // Kakeru の作者の確かめ（2026-11-29）: 検索の欄で Shift+Enter を押しても、Enter と同じく次へ進んだ
+        #[derive(Default)]
+        struct Search {
+            query: String,
+            next: u32,
+            prev: u32,
+        }
+        impl App for Search {
+            fn view(&mut self, ui: &mut Ui) {
+                let f = ui.text_input(&mut self.query).hint("Find");
+                if f.submitted_with(Mods::SHIFT) {
+                    self.prev += 1;
+                } else if f.submitted() {
+                    self.next += 1;
+                }
+            }
+        }
+        let mut h = Harness::new(Search::default());
+        h.click("Find").type_text("x").press(Key::Enter).press(Key::Enter).press_with(Key::Enter, Mods::SHIFT);
+        assert_eq!((h.app().next, h.app().prev), (2, 1));
+        // 変換を確定する Enter は送信にならない
+        h.ime_compose("あ");
+        h.ime_commit("あ");
+        assert_eq!((h.app().next, h.app().prev), (2, 1));
+    }
+
+    #[test]
     fn focus_puts_the_keyboard_focus_on_a_widget_when_asked() {
         struct Bar {
             open: bool,
@@ -3965,6 +3993,29 @@ mod tests {
         h.type_text("abc");
         assert_eq!(h.app().query, "abc");
         assert_eq!(h.app().other, "");
+    }
+
+    #[test]
+    fn the_horizontal_wheel_scrolls_a_code_editor_sideways() {
+        // 横に倒すホイール・タッチパッド・Shift+ホイールは HWheel になる（各 OS の窓の処理）
+        let mut h = Harness::new(CodeApp::default());
+        h.app_mut().src = format!("{}\nend", "x".repeat(400));
+        h.frame();
+        let id = id_named(&h, "Code");
+        let r = h.find("Code").unwrap();
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        h.send(vec![Event::HWheel { x, y, dx: 200.0 }]);
+        assert_eq!(h.rt.cx.edit_scroll.get(&id).copied(), Some(200.0));
+        // 右の端より先へは行かない（描く時に寄せる）
+        h.send(vec![Event::HWheel { x, y, dx: 100_000.0 }]);
+        let max = h.rt.cx.edit_scroll[&id];
+        assert!(max > 200.0 && max < 10_000.0, "{max}");
+        h.send(vec![Event::HWheel { x, y, dx: -1.0e9 }]);
+        assert_eq!(h.rt.cx.edit_scroll[&id], 0.0);
+        // コードの欄の外では何もしない。縦のホイールは今までどおり縦
+        let b = h.find("After").unwrap();
+        h.send(vec![Event::HWheel { x: b.x + 4.0, y: b.y + 4.0, dx: 200.0 }]);
+        assert_eq!(h.rt.cx.edit_scroll[&id], 0.0);
     }
 
     #[test]
@@ -6201,6 +6252,94 @@ mod tests {
         h.click("Done");
         h.press_with(Key::Tab, Mods::CTRL);
         assert_eq!(h.app().page, Page::General);
+    }
+
+    #[test]
+    fn set_title_changes_the_window_title_once_and_the_drawn_title_bar() {
+        // Kakeru（エディター）で、タスクバーに開いているファイルの名前を出せなかった（2026-11-29）
+        use crate::ui::context::{Csd, CsdButton as B};
+        struct Named {
+            name: String,
+        }
+        impl App for Named {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.set_title(format!("{} - Editor", self.name));
+                ui.label("Body");
+            }
+        }
+        let mut h = Harness::new(Named { name: "a.txt".into() });
+        assert_eq!(h.rt.title, "a.txt - Editor");
+        // 窓の処理が頼みを取り出す。同じ題なら次のフレームでは頼まない
+        assert_eq!(h.rt.cx.title_request.take().as_deref(), Some("a.txt - Editor"));
+        h.frame();
+        assert_eq!(h.rt.cx.title_request, None);
+        h.app_mut().name = "b.txt".into();
+        h.frame();
+        assert_eq!(h.rt.cx.title_request.take().as_deref(), Some("b.txt - Editor"));
+        // 読み上げの窓の名前も変わる
+        let built = a11y::build(&h.rt.tree, &h.rt.cx, &h.rt.title, &mut std::collections::HashSet::new());
+        assert!(built.update.nodes.iter().any(|(_, n)| n.role() == accesskit::Role::Window && n.label() == Some("b.txt - Editor")));
+        // kargui が描く題の帯（アプリが帯に何も入れない時）は、窓の処理が新しい題で Csd を作り直す
+        h.rt.cx.csd = Some(Csd { title: h.rt.title.clone(), focused: true, maximized: false, tiled: false, left: vec![], right: vec![B::Close], windows: false });
+        h.frame();
+        assert!(h.find("b.txt - Editor").is_some());
+    }
+
+    /// 閉じるボタン付きのタブの見本（Kakeru の作者の確かめで、閉じるボタンがタブの外に出ていると指摘された。2026-11-29）
+    struct Docs {
+        docs: Vec<(u32, String)>,
+        current: u32,
+    }
+
+    impl App for Docs {
+        fn view(&mut self, ui: &mut Ui) {
+            let heads: Vec<(u32, &str)> = self.docs.iter().map(|(id, n)| (*id, n.as_str())).collect();
+            let closed = ui
+                .closable_tabs(&mut self.current, &heads, |ui, id| {
+                    ui.label(format!("Body {id}"));
+                })
+                .closed();
+            if let Some(k) = closed {
+                let (id, _) = self.docs.remove(k);
+                if id == self.current
+                    && let Some((first, _)) = self.docs.first() {
+                        self.current = *first;
+                    }
+            }
+            ui.button("Done");
+        }
+    }
+
+    #[test]
+    fn closable_tabs_put_the_close_button_inside_the_heading() {
+        let docs = vec![(1, "a.txt".to_string()), (2, "b.txt".to_string()), (3, "c.txt".to_string())];
+        let mut h = Harness::new(Docs { docs, current: 1 });
+        let (tab, close) = (h.find("b.txt").unwrap(), h.find("Close b.txt").unwrap());
+        // 閉じるボタンは見出しの中の右端（左右・上下とも見出しの内側）
+        assert!(close.x > tab.x + tab.w / 2.0 && close.x + close.w <= tab.x + tab.w && close.y >= tab.y && close.y + close.h <= tab.y + tab.h, "{tab:?} {close:?}");
+        let next = h.find("c.txt").unwrap();
+        assert!(next.x >= tab.x + tab.w, "次の見出しは閉じるボタンの右");
+        // 見出しを押すと選び、閉じるボタンを押すと閉じる（選びはしない）
+        h.click("b.txt");
+        assert_eq!(h.app().current, 2);
+        h.click("Close c.txt");
+        assert_eq!(h.app().docs.iter().map(|d| d.0).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(h.app().current, 2, "閉じたのは選んでいないタブ");
+        // 閉じるボタンは Tab で止まらない（Done ⇄ 選んでいる見出し）。見出しで Delete を押すと閉じる
+        h.click("Done");
+        h.press_with(Key::Tab, Mods::SHIFT);
+        assert_eq!(focused_name(&h).as_deref(), Some("b.txt"));
+        h.press(Key::Tab);
+        assert_eq!(focused_name(&h).as_deref(), Some("Done"));
+        h.press_with(Key::Tab, Mods::SHIFT);
+        h.press(Key::Delete);
+        assert_eq!(h.app().docs.len(), 1);
+        // 読み上げ: タブの中のボタン
+        let n = a11y_node(&h, "Close a.txt");
+        assert_eq!(n.role(), accesskit::Role::Button);
+        // ふつうのタブ（閉じるボタンなし）は今までどおり
+        let h2 = Harness::new(TabbedSettings::default());
+        assert!(h2.find("Close General").is_none());
     }
 
     /// 数の入力の見本
