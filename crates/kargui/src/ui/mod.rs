@@ -5430,9 +5430,11 @@ impl CodeEditor<'_> {
         }
         self
     }
-    /// Selects `range` (a byte range of the text; an empty range only moves the caret), puts
-    /// the focus in the field and scrolls the caret into view. Call it once, when the user
-    /// asks for a place (an error's line, a search result, a symbol), not in every frame.
+    /// Selects `range` (a byte range of the text; an empty range only moves the caret) and
+    /// scrolls it into view. The focus stays where it is, so a search field can select each
+    /// match while the user types; add [`CodeEditor::focus`] to go to the field as well. Call it
+    /// once, when the user asks for a place (an error's line, a search result, a symbol), not
+    /// in every frame.
     ///
     /// ```
     /// # let mut code = String::from("a\nb\nc");
@@ -5440,7 +5442,7 @@ impl CodeEditor<'_> {
     /// # kargui::test::example(|ui| {
     /// let mut editor = ui.code_editor(&mut code);
     /// if let Some(at) = jump.take() {
-    ///     editor = editor.select(at..at);
+    ///     editor = editor.select(at..at).focus();
     /// }
     /// # });
     /// ```
@@ -5463,9 +5465,25 @@ impl CodeEditor<'_> {
         st.move_to(a, false);
         st.move_to(b, true);
         st.goal_x = None;
-        self.h.cx.focus = Some(id);
         self.h.cx.reveal = Some(id);
         (self.anchor, self.cursor) = (a, b);
+        self
+    }
+    /// Puts the keyboard focus in the field (for example after picking a symbol or an error
+    /// message in another list).
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # let mut start = true;
+    /// # kargui::test::example(|ui| {
+    /// let editor = ui.code_editor(&mut code);
+    /// if std::mem::take(&mut start) {
+    ///     editor.focus();
+    /// }
+    /// # });
+    /// ```
+    pub fn focus(self) -> Self {
+        self.h.cx.focus = Some(self.h.id);
         self
     }
     /// Replaces `range` (a byte range of the text as it is now) with `with`, as one step that

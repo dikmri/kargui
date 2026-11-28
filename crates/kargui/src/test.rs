@@ -3870,7 +3870,7 @@ mod tests {
                 e = e.indent(u);
             }
             if let Some(r) = self.jump.take() {
-                e = e.select(r);
+                e = e.select(r).focus();
             }
             self.caret = e.caret();
             ui.button("After");
@@ -3938,6 +3938,29 @@ mod tests {
         h.frame();
         h.type_text("END");
         assert_eq!(h.app().src, format!("{}\nEND", "x".repeat(400)));
+    }
+
+    #[test]
+    fn code_editor_select_leaves_the_focus_in_a_search_field() {
+        struct Find {
+            src: String,
+            query: String,
+        }
+        impl App for Find {
+            fn view(&mut self, ui: &mut Ui) {
+                let changed = ui.text_input(&mut self.query).hint("Find").changed();
+                let e = ui.code_editor(&mut self.src).hint("Code");
+                if changed && let Some(p) = self.src.find(&self.query) {
+                    e.select(p..p + self.query.len());
+                }
+            }
+        }
+        let mut h = Harness::new(Find { src: "alpha beta gamma".into(), query: String::new() });
+        h.click("Find").type_text("beta");
+        assert_eq!(focused_name(&h).as_deref(), Some("Find"), "打っている間、焦点は検索の欄のまま");
+        let id = id_named(&h, "Code");
+        let st = &h.rt.cx.edits[&id];
+        assert_eq!((st.anchor, st.cursor), (6, 10), "見つけた所を選ぶ");
     }
 
     #[test]
