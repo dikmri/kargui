@@ -3941,6 +3941,33 @@ mod tests {
     }
 
     #[test]
+    fn focus_puts_the_keyboard_focus_on_a_widget_when_asked() {
+        struct Bar {
+            open: bool,
+            query: String,
+            other: String,
+        }
+        impl App for Bar {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.text_input(&mut self.other).hint("Other");
+                let field = ui.text_input(&mut self.query).hint("Query");
+                if std::mem::take(&mut self.open) {
+                    field.focus();
+                }
+            }
+        }
+        let mut h = Harness::new(Bar { open: false, query: String::new(), other: String::new() });
+        h.click("Other");
+        assert_eq!(focused_name(&h).as_deref(), Some("Other"));
+        h.app_mut().open = true;
+        h.frame();
+        assert_eq!(focused_name(&h).as_deref(), Some("Query"), "Ctrl+F で開いた検索の欄のように、焦点を移す");
+        h.type_text("abc");
+        assert_eq!(h.app().query, "abc");
+        assert_eq!(h.app().other, "");
+    }
+
+    #[test]
     fn code_editor_select_leaves_the_focus_in_a_search_field() {
         struct Find {
             src: String,

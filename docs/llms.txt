@@ -1541,6 +1541,18 @@ ui.scroll(|ui| {
 jump_to = None;
 ```
 
+### `pub fn focus(self) -> Self`
+
+Puts the keyboard focus on this widget. Call it once, when the user asks for it (for
+example the search field when a search bar opens with Ctrl+F), not in every frame.
+
+```
+let field = ui.text_input(&mut query).hint("Search");
+if std::mem::take(&mut opened) {
+    field.focus();
+}
+```
+
 ## Text (`Label`, from `ui.label` and `ui.heading`)
 
 ### `pub fn context_menu(self, f: impl FnOnce(&mut Menu)) -> Self`

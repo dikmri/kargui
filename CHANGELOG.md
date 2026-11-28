@@ -12,8 +12,10 @@ missing):
   keeps the indent and adds one after `{`, `[`, `(` or `:`; Home goes to the first letter, then to
   the line start; Escape then Tab moves the focus on. `CodeEditor::colors` colors byte ranges (for
   syntax highlighting), `CodeEditor::caret`, `CodeEditor::selection` and `CodeEditor::select` read
-  and move the caret (without taking the focus; `CodeEditor::focus` takes it), `CodeEditor::indent` sets what Tab inserts, and `CodeEditor::replace` changes
+  and move the caret (without taking the focus), `CodeEditor::indent` sets what Tab inserts, and `CodeEditor::replace` changes
   the text as one step that Undo takes back.
+- `Handle::focus`, and `focus()` on every widget: puts the keyboard focus on the widget, for example
+  the search field when a search bar opens with Ctrl+F.
 - `Ui::split_keep_bottom`: two panes one above the other where the bottom pane keeps its height when
   the window is resized (an output panel below an editor).
 - Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like

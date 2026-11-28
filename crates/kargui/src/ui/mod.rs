@@ -4391,6 +4391,25 @@ impl Handle<'_> {
         self
     }
 
+    /// Puts the keyboard focus on this widget. Call it once, when the user asks for it (for
+    /// example the search field when a search bar opens with Ctrl+F), not in every frame.
+    ///
+    /// ```
+    /// # let (mut query, mut opened) = (String::new(), true);
+    /// # kargui::test::example(|ui| {
+    /// let field = ui.text_input(&mut query).hint("Search");
+    /// if std::mem::take(&mut opened) {
+    ///     field.focus();
+    /// }
+    /// # });
+    /// ```
+    pub fn focus(self) -> Self {
+        if !self.tree.info[self.idx].disabled {
+            self.cx.focus = Some(self.id);
+        }
+        self
+    }
+
     fn kind(&mut self) -> &mut Kind {
         &mut self.tree.info[self.idx].kind
     }
@@ -4462,6 +4481,21 @@ macro_rules! common {
             /// ```
             pub fn scroll_into_view(self) -> Self {
                 Self { h: self.h.scroll_into_view(), ..self }
+            }
+            /// Puts the keyboard focus on this widget. See [`Handle::focus`].
+            ///
+            /// ```
+            #[doc = $setup]
+            /// # let mut first = true;
+            /// # kargui::test::example(|ui| {
+            #[doc = concat!(" let w = ui.", $make, ";")]
+            /// if std::mem::take(&mut first) {
+            ///     w.focus();
+            /// }
+            /// # });
+            /// ```
+            pub fn focus(self) -> Self {
+                Self { h: self.h.focus(), ..self }
             }
             /// Shows a tooltip and gives screen readers a description. See [`Handle::tooltip`].
             ///
@@ -5467,23 +5501,6 @@ impl CodeEditor<'_> {
         st.goal_x = None;
         self.h.cx.reveal = Some(id);
         (self.anchor, self.cursor) = (a, b);
-        self
-    }
-    /// Puts the keyboard focus in the field (for example after picking a symbol or an error
-    /// message in another list).
-    ///
-    /// ```
-    /// # let mut code = String::new();
-    /// # let mut start = true;
-    /// # kargui::test::example(|ui| {
-    /// let editor = ui.code_editor(&mut code);
-    /// if std::mem::take(&mut start) {
-    ///     editor.focus();
-    /// }
-    /// # });
-    /// ```
-    pub fn focus(self) -> Self {
-        self.h.cx.focus = Some(self.h.id);
         self
     }
     /// Replaces `range` (a byte range of the text as it is now) with `with`, as one step that
