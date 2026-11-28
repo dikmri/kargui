@@ -20,6 +20,17 @@ missing):
   the window is resized (an output panel below an editor).
 - Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like
   wrapped ones, so long code stays fast to edit.
+- `Ui::closable_tabs`: tabs with a close button inside each heading (for documents).
+  `Tabs::closed` tells which one was closed; Delete on a heading closes it too. The close buttons
+  are not Tab stops, and screen readers hear them as buttons named "Close" and the tab's name.
+- `TextInput::submitted_with`: whether Enter was pressed with given modifier keys, for example
+  Shift+Enter to go back to the previous match in a search field. `TextInput::submitted` stays true
+  for Enter with or without Shift.
+- `Ui::set_title`: changes the window's title while the app runs (the system's title bar, taskbar
+  and window switcher, kargui's own title bar, and the window's name for screen readers), for
+  example to the open document's name. `Harness::title` reads it in tests.
+- Sideways scrolling: a tilting wheel, a touchpad moving sideways and Shift+wheel scroll a
+  `Ui::code_editor` sideways (Windows, X11, Wayland, macOS).
 
 Fixed:
 

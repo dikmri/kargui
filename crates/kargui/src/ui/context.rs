@@ -531,6 +531,10 @@ pub(crate) struct Context {
     pub reveal: Option<Id>,
     /// コードの欄で Esc を押した直後（次の Tab は字下げでなく焦点を移す。ほかのキーで消える）
     pub tab_leaves: bool,
+    /// 窓の題（Ui::set_title で変える。Runtime が窓を作った時の題を入れる）
+    pub title: String,
+    /// 窓の題を変える頼み（Ui::set_title。窓の処理がフレームの後に取り出して OS に渡す）
+    pub title_request: Option<String>,
     /// 入力欄の中のクリック（場所と Shift）
     pub pointer_text: Option<(Id, f32, f32, bool, u8)>,
     /// 入力欄を押したまま動かした最後の位置（入力欄, x, y）。押した所から選ぶ
@@ -658,6 +662,8 @@ impl Context {
             app_keys: Vec::new(),
             reveal: None,
             tab_leaves: false,
+            title: String::new(),
+            title_request: None,
             pointer_text: None,
             pointer_text_drag: None,
             press_text: None,
@@ -1272,6 +1278,16 @@ impl Context {
                         let max = ((l.content_h - l.rect.h) / self.scale).max(0.0);
                         let v = self.scrolls.entry(l.id).or_insert(0.0);
                         *v = (*v + dy).clamp(0.0, max);
+                    }
+                }
+                // 横のホイール: ポインターの下のコードの欄（折り返さない欄）を横にスクロールする。右の端は描く時に寄せる
+                Event::HWheel { x, y, dx } => {
+                    if self.top_dialog().is_some_and(|d| !d.rect.contains(x, y)) {
+                        continue;
+                    }
+                    if let Some(l) = self.prev.lists.iter().rev().find(|l| l.rect.contains(x, y) && !self.hidden(l.order, x, y) && self.prev.code_fields.contains(&l.id)) {
+                        let v = self.edit_scroll.entry(l.id).or_insert(0.0);
+                        *v = (*v + dx).max(0.0);
                     }
                 }
                 // Esc は一番上の重ねた物を閉じる（ツールチップは消すだけ）

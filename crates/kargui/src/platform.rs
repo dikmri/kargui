@@ -102,6 +102,8 @@ enum Post {
     AcceptFiles(HWND),
     /// 窓を最小化・最大化・元の大きさにする（kargui が描く題の帯のボタン）
     Show(HWND, SHOW_WINDOW_CMD),
+    /// 窓の題を変える（Ui::set_title。WM_SETTEXT が窓の処理に届くので借りの外で）
+    Title(HWND, String),
     /// 窓のメニューを画面の (x, y) に出す（kargui が描く題の帯の右クリック。メニューは閉じるまで窓の知らせを
     /// 受け続けるので、借りの外で出す）
     WindowMenu(HWND, i32, i32),
@@ -887,6 +889,10 @@ fn do_post(p: Post) {
             Post::Show(hwnd, cmd) => unsafe {
                 let _ = ShowWindow(hwnd, cmd);
             },
+            Post::Title(hwnd, title) => {
+                let r = unsafe { SetWindowTextW(hwnd, &HSTRING::from(title.as_str())) };
+                log::event("window.title", &title, &format!("{r:?}"));
+            }
             Post::WindowMenu(hwnd, x, y) => show_window_menu(hwnd, x, y),
             Post::Tray(hwnd, op, old) => {
                 crate::tray_win::apply(hwnd, &op);
@@ -1098,6 +1104,11 @@ impl State {
                 },
                 R::Move | R::Menu { .. } => {}
             }
+        }
+        // 窓の題（Ui::set_title）。kargui が描く題の帯も新しい題にする
+        if let Some(t) = self.rt.cx.title_request.take() {
+            self.post.push(Post::Title(self.hwnd, t));
+            self.sync_csd();
         }
         // ファイルのダイアログは、描いた後で借りの外で出す
         if let Some((key, d)) = self.rt.cx.file_dialog_request.take() {
@@ -1885,8 +1896,25 @@ impl State {
                 unsafe {
                     let _ = ScreenToClient(self.hwnd, &mut p);
                 }
-                log::event("wheel", &format!("delta={delta} x={} y={}", p.x, p.y), "ok");
-                self.push(Event::Wheel { x: p.x as f32, y: p.y as f32, dy: -delta / 120.0 * WHEEL_STEP });
+                // Shift+ホイールは横（コードの欄など）
+                let shift = mods_now().shift;
+                log::event("wheel", &format!("delta={delta} x={} y={} shift={shift}", p.x, p.y), "ok");
+                if shift {
+                    self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: -delta / 120.0 * WHEEL_STEP });
+                } else {
+                    self.push(Event::Wheel { x: p.x as f32, y: p.y as f32, dy: -delta / 120.0 * WHEEL_STEP });
+                }
+                Some(LRESULT(0))
+            }
+            // 横に倒すホイール・タッチパッドの横の動き（右が正）
+            WM_MOUSEHWHEEL => {
+                let delta = hi(wp.0 as isize) as f32;
+                let mut p = POINT { x: lo(lp.0), y: hi(lp.0) };
+                unsafe {
+                    let _ = ScreenToClient(self.hwnd, &mut p);
+                }
+                log::event("hwheel", &format!("delta={delta} x={} y={}", p.x, p.y), "ok");
+                self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: delta / 120.0 * WHEEL_STEP });
                 Some(LRESULT(0))
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {

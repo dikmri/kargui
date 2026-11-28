@@ -42,8 +42,10 @@ pub(crate) struct FrameOut {
 
 impl Runtime {
     pub fn new(text: Text, dark: bool, clipboard: Box<dyn Clipboard>, title: String) -> Self {
+        let mut cx = Context::new(text, dark, clipboard);
+        cx.title = title.clone();
         Self {
-            cx: Context::new(text, dark, clipboard),
+            cx,
             draw: DrawList::default(),
             tree: Tree::new(ROOT, 1.0),
             title,
@@ -141,6 +143,12 @@ impl Runtime {
         self.frames += 1;
         // このフレームで使わなかった長い文字列の並べた結果を忘れる（打つたびに前の版が残らないように）
         self.cx.text.end_frame();
+        // Ui::set_title: 読み上げの窓の名前と、kargui が描く題の帯の題（窓の処理の sync_csd が読む）も新しい題にする。
+        // OS への頼み（title_request）は窓の処理が取り出す
+        if let Some(t) = &self.cx.title_request {
+            crate::log::event("window.title", t, "requested");
+            self.title = t.clone();
+        }
         let wake_after = self.cx.wake_at.map(|t| t.saturating_duration_since(self.cx.now));
         FrameOut { want_frame: want, wake_after }
     }
