@@ -1815,6 +1815,7 @@ impl Painter<'_> {
                 self.hit(tree, i, true, false);
             }
             Kind::TextInput { value, hint, password, .. } => self.text_input(tree, i, value, hint, *password),
+            Kind::TextArea { value, hint, font, code: Some(code), .. } => self.code_area(tree, i, value, hint, *font, code),
             Kind::TextArea { value, hint, font, .. } => self.text_area(tree, i, value, hint, *font),
             Kind::List { count, separators, .. } => self.list(tree, i, *count, *separators),
             Kind::Scroll => self.scroll_area(tree, i),
@@ -2191,6 +2192,179 @@ impl Painter<'_> {
         }
         self.prev.inputs.insert(id, (r, ox));
         self.prev.areas.insert(id, (ox, oy, inner.w, inner.h));
+        self.hit(tree, i, true, true);
+    }
+
+    /// コードの欄（Ui::code_editor）。複数行の入力欄と同じ仕組みに、行番号の列・キャレットの行の帯・字ごとの色・
+    /// 横のスクロールを足す。長い行は折り返さない
+    fn code_area(&mut self, tree: &Tree, i: usize, value: &str, hint: &str, font: Option<FontId>, code: &crate::ui::Code) {
+        let r = tree.layout[i].rect;
+        let id = tree.info[i].id;
+        let t = self.cx.theme.clone();
+        let line = self.line();
+        let focused = self.cx.focus == Some(id);
+        let off = tree.info[i].disabled;
+        let hc = self.cx.high_contrast;
+        let radius = self.px(sz::RADIUS);
+        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        let (pad_x, pad_y) = (self.px(sz::INPUT_PAD), self.px(sz::AREA_PAD_Y));
+        let bar_w = self.px(SCROLL_GUTTER);
+        let view = Rect::new(r.x + line, r.y + line, (r.w - 2.0 * line).max(0.0), (r.h - 2.0 * line).max(0.0));
+        let st = styled(self.cx, TextKind::Body, false, font);
+        let (cursor, anchor) = self.cx.edits.get(&id).map_or((value.len(), value.len()), |e| (e.cursor.min(value.len()), e.anchor.min(value.len())));
+        let preedit = if focused { self.cx.preedit.clone() } else { String::new() };
+        let shown = if preedit.is_empty() { value.to_string() } else { format!("{}{}{}", &value[..cursor], preedit, &value[cursor..]) };
+        let laid = self.cx.text.layout_block(&shown, st, None);
+        // 行番号の列（桁は行の数に合わせ、少なくとも 2 桁）と、文字を描く範囲（右にスクロールの棒の分を空ける）
+        let digits = laid.lines.len().max(1).to_string().len().max(2);
+        let digit_w = self.cx.text.layout("0", st, None).width;
+        let gutter_w = (digits as f32 * digit_w + 2.0 * pad_x).ceil();
+        let text_clip = Rect::new(view.x + gutter_w, view.y, (view.w - gutter_w - bar_w).max(1.0), view.h);
+        let lead = (pad_x / 2.0).round();
+        let start16 = edit::utf16_of(&shown, cursor);
+        let n16 = preedit.encode_utf16().count();
+        let clauses = if preedit.is_empty() { None } else { self.cx.preedit_clauses.clone() };
+        let caret16 = match clauses.as_ref().and_then(|c| c.cursor).filter(|&c| c <= n16) {
+            Some(c) => start16 + c,
+            None => start16 + n16,
+        };
+        let (cx_, cy, ch) = laid.caret(caret16);
+        // 縦と横のスクロール（論理ピクセルで持つ）。打った・動かした時だけ、キャレットが見えるようにする
+        let scale = self.cx.scale;
+        let content_h = laid.height + 2.0 * pad_y;
+        let max = (content_h - r.h).max(0.0);
+        let mut offset = (self.cx.scrolls.get(&id).copied().unwrap_or(0.0) * scale).clamp(0.0, max);
+        let room = (text_clip.w - lead).max(1.0);
+        let caret_w = (1.5 * scale).round().max(1.0);
+        let hmax = (laid.width + caret_w + pad_x - room).max(0.0);
+        let mut hoff = (self.cx.edit_scroll.get(&id).copied().unwrap_or(0.0) * scale).clamp(0.0, hmax);
+        if self.cx.reveal == Some(id) {
+            self.cx.reveal = None;
+            if cy - offset < 0.0 {
+                offset = cy;
+            }
+            if cy + ch + 2.0 * pad_y - offset > r.h {
+                offset = cy + ch + 2.0 * pad_y - r.h;
+            }
+            offset = offset.clamp(0.0, max).round();
+            // 横は、端に着いたら数文字分の余裕を見せる
+            let margin = (4.0 * digit_w).min(room / 3.0);
+            if cx_ - hoff < 0.0 {
+                hoff = cx_ - margin;
+            }
+            if cx_ + caret_w - hoff > room {
+                hoff = cx_ + caret_w - room + margin;
+            }
+            hoff = hoff.clamp(0.0, hmax).round();
+        }
+        self.cx.scrolls.insert(id, offset / scale);
+        self.cx.edit_scroll.insert(id, hoff / scale);
+        let (ox, oy) = ((text_clip.x + lead - hoff).round(), (view.y + pad_y - offset).round());
+        self.d.push_clip(IRect::covering(view));
+        // キャレットの行の帯（ハイコントラストでは描かない）
+        let caret_line = laid.lines.get(edit::line_of(&laid.lines, caret16)).copied();
+        if let Some(l) = caret_line
+            && !off
+            && !hc {
+                self.d.fill(Rect::new(view.x, oy + l.top, view.w, l.height), mix(t.field, t.text, if self.cx.dark { 0.07 } else { 0.045 }), 0.0);
+            }
+        // 行番号（見えている行だけ）
+        let first = laid.lines.partition_point(|l| oy + l.top + l.height < view.y);
+        for (k, l) in laid.lines.iter().enumerate().skip(first) {
+            if oy + l.top > view.bottom() {
+                break;
+            }
+            let num = self.cx.text.layout(&(k + 1).to_string(), st, None);
+            let base = num.lines.first().map_or(0.0, |b| b.baseline);
+            let current = caret_line.is_some_and(|c| c.start == l.start);
+            let color = if off { t.done_text } else if current || hc { t.text } else { t.weak_text };
+            put(self.d, &num, (view.x + gutter_w - pad_x - num.width).round(), (oy + l.baseline - base).round(), color);
+        }
+        self.d.push_clip(IRect::covering(text_clip));
+        // 選んだ範囲
+        let mut picked = Vec::new();
+        if cursor != anchor && preedit.is_empty() {
+            let (a, b) = (edit::utf16_of(&shown, cursor.min(anchor)), edit::utf16_of(&shown, cursor.max(anchor)));
+            for rr in range_rects(&laid, a, b, self.px(4.0)) {
+                let sel = Rect::new(ox + rr.x, oy + rr.y, rr.w, rr.h);
+                self.d.fill(sel, t.selection, 0.0);
+                picked.push(sel);
+            }
+        }
+        if shown.is_empty() {
+            let h = self.cx.text.layout(hint, st, None);
+            put(self.d, &h, ox, oy, if off || hc { t.done_text } else { t.weak_text });
+        } else {
+            // 字ごとの色。位置は value の UTF-16。変換中の文字はふつうの色で、その後ろは変換中の文字の分ずらす
+            let base = if off { t.done_text } else { t.text };
+            let colors = if off || hc { &[][..] } else { &code.colors[..] };
+            let color_of = |pos: usize| -> Color {
+                let p = if n16 > 0 && pos >= start16 {
+                    if pos < start16 + n16 {
+                        return base;
+                    }
+                    pos - n16
+                } else {
+                    pos
+                };
+                let k = colors.partition_point(|c| c.0 <= p);
+                if k > 0 && p < colors[k - 1].1 { colors[k - 1].2 } else { base }
+            };
+            let c = self.d.clip();
+            let (x0, y0, x1, y1) = (c.x as f32 - ox - 1.0, c.y as f32 - oy - 1.0, c.right() as f32 - ox + 1.0, c.bottom() as f32 - oy + 1.0);
+            for (piece, px_, py_, s16) in laid.visible16(x0, y0, x1, y1) {
+                for (g, gx, gy) in visible_glyphs(piece, ox + px_, oy + py_, c) {
+                    self.d.glyph(gx, gy, g.slot.w as f32, g.slot.h as f32, g.slot.x as f32, g.slot.y as f32, color_of(s16 + g.pos as usize));
+                }
+            }
+            if hc {
+                for sel in picked {
+                    self.d.push_clip(IRect::covering(sel));
+                    put_block(self.d, &laid, ox, oy, t.on_accent);
+                    self.d.pop_clip();
+                }
+            }
+        }
+        if !preedit.is_empty() {
+            let bounds = clauses.as_ref().map(|c| c.bounds.clone()).filter(|b| b.last() == Some(&n16)).unwrap_or_else(|| vec![0, n16]);
+            let target = clauses.as_ref().and_then(|c| c.target);
+            let gap = (2.0 * scale).round();
+            for w in bounds.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let thick = target.is_some_and(|(t0, t1)| a < t1 && t0 < b);
+                let h = if thick { 2.0 * line } else { line };
+                for rr in range_rects(&laid, start16 + a, start16 + b, 0.0) {
+                    let wdt = (rr.w - if b < n16 { gap } else { 0.0 }).max(0.0);
+                    self.d.fill(Rect::new((ox + rr.x).round(), (oy + rr.y + rr.h).round() - 2.0 * line, wdt.round(), h), t.text, 0.0);
+                }
+            }
+            let (pa, pt, ph) = laid.caret(start16);
+            let (pb, _, _) = laid.caret(start16 + n16);
+            self.cx.preedit_rect = Some(Rect::new((ox + pa).round(), oy + pt, (pb - pa).max(0.0), ph + 3.0 * line));
+        }
+        let caret = Rect::new((ox + cx_).round(), (oy + cy).round(), caret_w, ch.round());
+        if focused {
+            let preedit_xs = if preedit.is_empty() { Vec::new() } else { (0..=n16).map(|k| (ox + laid.caret(start16 + k).0).round()).collect() };
+            self.cx.ime_field = Some(ImeField { id, value: value.to_string(), cursor, anchor, preedit_xs });
+            if caret.bottom() > view.y && caret.y < view.bottom() && caret.right() > text_clip.x && caret.x < text_clip.right() {
+                self.d.fill(caret, t.text, 0.0);
+            }
+            self.cx.caret = Some(caret);
+            self.cx.input_rect = Some(r);
+            if preedit.is_empty() {
+                self.cx.preedit_rect = Some(Rect::new(caret.x, caret.y, 0.0, ch + 3.0 * line));
+            }
+        }
+        self.d.pop_clip();
+        self.d.pop_clip();
+        let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset);
+        self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, order: self.prev.hits.len() });
+        if let Some(th) = thumb {
+            self.draw_thumb(id, th);
+        }
+        self.prev.inputs.insert(id, (r, ox));
+        self.prev.areas.insert(id, (ox, oy, room, view.h));
+        self.prev.code_fields.insert(id);
         self.hit(tree, i, true, true);
     }
 

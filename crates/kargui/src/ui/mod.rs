@@ -252,8 +252,8 @@ pub(crate) enum Kind {
     Toggle { on: bool, text: String, pos: f32 },
     Segment { text: String, selected: bool },
     TextInput { value: String, hint: String, password: bool, font: Option<FontId> },
-    /// 複数行の入力欄（rows は見える行の数）
-    TextArea { value: String, hint: String, rows: u32, font: Option<FontId> },
+    /// 複数行の入力欄（rows は見える行の数。code はコードの欄〈Ui::code_editor〉の時の見た目）
+    TextArea { value: String, hint: String, rows: u32, font: Option<FontId>, code: Option<Box<Code>> },
     Space,
     /// 一覧（table は表の行の一覧。読み上げで行と升にする）
     List { count: usize, separators: bool, view_h: f32, table: bool },
@@ -1991,7 +1991,7 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn split_left_right(&mut self, left: &mut f32, f: impl FnMut(&mut Ui, usize)) -> Split<'_> {
-        self.split(left, false, f)
+        self.split(left, false, false, f)
     }
 
     /// Two panes, one above the other, with a divider between them. Like
@@ -2009,11 +2009,33 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn split_top_bottom(&mut self, top: &mut f32, f: impl FnMut(&mut Ui, usize)) -> Split<'_> {
-        self.split(top, true, f)
+        self.split(top, true, false, f)
     }
 
+    /// Two panes, one above the other, where the bottom pane keeps its height when the window
+    /// is resized and the top pane takes the rest: an output or terminal panel below an editor.
+    /// Like [`Ui::split_top_bottom`], but `*bottom` is the bottom pane's height (logical
+    /// pixels). Up and Down move the divider (Up makes the bottom pane taller). Pane 0 is the
+    /// top one.
+    ///
+    /// ```
+    /// # let mut output = 120.0;
+    /// # kargui::test::example(|ui| {
+    /// ui.split_keep_bottom(&mut output, |ui, pane| {
+    ///     ui.label(if pane == 0 { "Editor" } else { "Output" });
+    /// })
+    /// .grow();
+    /// # });
+    /// ```
     #[track_caller]
-    fn split(&mut self, first: &mut f32, stacked: bool, mut f: impl FnMut(&mut Ui, usize)) -> Split<'_> {
+    pub fn split_keep_bottom(&mut self, bottom: &mut f32, f: impl FnMut(&mut Ui, usize)) -> Split<'_> {
+        self.split(bottom, true, true, f)
+    }
+
+    /// 仕切りで 2 つに分ける。first は前の区画の大きさ（from_end なら後ろの区画の大きさで、窓の大きさが変わっても
+    /// 後ろの区画を保つ）
+    #[track_caller]
+    fn split(&mut self, first: &mut f32, stacked: bool, from_end: bool, mut f: impl FnMut(&mut Ui, usize)) -> Split<'_> {
         /// どちらの区画も、これより狭くしない（論理ピクセル）
         const MIN: f32 = 48.0;
         let (idx, id) = self.add(Kind::Split { stacked }, if stacked { Dir::Column } else { Dir::Row });
@@ -2037,9 +2059,13 @@ impl<'a> Ui<'a> {
             let cx = &mut *self.cx;
             // つかんで動かす: 仕切りの真ん中がポインターの下に来るように
             if (cx.pressed == Some(bar_id) || cx.released == Some(bar_id))
-                && let (Some((px, py)), Some((start, _))) = (cx.pointer, total) {
+                && let (Some((px, py)), Some((start, len))) = (cx.pointer, total) {
                     let pos = if stacked { py } else { px };
                     v = (pos - start - bar_len / 2.0) / scale;
+                    // 後ろの区画を保つ形は、後ろの区画の大きさ
+                    if from_end {
+                        v = (len - bar_len) / scale - v;
+                    }
                 }
             if cx.focus == Some(bar_id) {
                 for e in std::mem::take(&mut cx.keys) {
@@ -2047,11 +2073,13 @@ impl<'a> Ui<'a> {
                         if mods.ctrl || mods.alt {
                             continue;
                         }
+                        // 仕切りを前（左・上）へ動かすと、前の区画は狭く、後ろの区画は広くなる
+                        let toward_start = if from_end { 10.0 } else { -10.0 };
                         match key {
-                            Key::Left | Key::Up => v -= 10.0,
-                            Key::Right | Key::Down => v += 10.0,
-                            Key::Home => v = MIN,
-                            Key::End => v = max,
+                            Key::Left | Key::Up => v += toward_start,
+                            Key::Right | Key::Down => v -= toward_start,
+                            Key::Home => v = if from_end { max } else { MIN },
+                            Key::End => v = if from_end { MIN } else { max },
                             _ => {}
                         }
                     }
@@ -2067,11 +2095,12 @@ impl<'a> Ui<'a> {
         let gap = self.px(10.0);
         {
             let lay = &mut self.tree.layout;
-            let (a, b) = (Size::Fixed((v * scale).round()), Size::Fixed(bar_len));
+            let (kept, b) = (Size::Fixed((v * scale).round()), Size::Fixed(bar_len));
+            let (a, c) = if from_end { (Size::Fill(1.0), kept) } else { (kept, Size::Fill(1.0)) };
             if stacked {
-                (lay[p0].height, lay[bar].height, lay[p1].height) = (a, b, Size::Fill(1.0));
+                (lay[p0].height, lay[bar].height, lay[p1].height) = (a, b, c);
             } else {
-                (lay[p0].width, lay[bar].width, lay[p1].width) = (a, b, Size::Fill(1.0));
+                (lay[p0].width, lay[bar].width, lay[p1].width) = (a, b, c);
             }
             lay[p0].gap = gap;
             lay[p1].gap = gap;
@@ -3332,7 +3361,7 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn text_area(&mut self, text: &mut String) -> TextArea<'_> {
-        let (idx, id) = self.add(Kind::TextArea { value: String::new(), hint: String::new(), rows: 4, font: None }, Dir::Leaf);
+        let (idx, id) = self.add(Kind::TextArea { value: String::new(), hint: String::new(), rows: 4, font: None, code: None }, Dir::Leaf);
         let (changed, _) = self.edit(id, text, Field::Area);
         if let Kind::TextArea { value, .. } = &mut self.tree.info[idx].kind {
             *value = text.clone();
@@ -3340,6 +3369,48 @@ impl<'a> Ui<'a> {
         self.forget_field_font(id);
         let composing = (self.cx.focus == Some(id) && !self.cx.preedit.is_empty()).then(|| self.cx.preedit.clone());
         TextArea { h: self.handle(idx, id), changed, composing }
+    }
+
+    /// A text field for source code. It works like [`Ui::text_area`] (typing, the input method,
+    /// selection, copy and paste, undo and redo), with what editing code needs: a fixed-width
+    /// font, line numbers, long lines that scroll sideways instead of wrapping, and a
+    /// highlighted line under the caret. Tab indents (every selected line when the selection
+    /// spans lines) and Shift+Tab outdents; Enter keeps the line's indent and adds one after
+    /// `{`, `[`, `(` or `:`; Home goes to the first letter of the line, then to its start.
+    /// Escape followed by Tab moves the focus on, so keyboard users can leave the field.
+    ///
+    /// Color the text with [`CodeEditor::colors`], read the caret with [`CodeEditor::caret`]
+    /// and move it with [`CodeEditor::select`] (for example to jump to an error's line). Give
+    /// each document its own field with [`Ui::keyed`], so that undo, the caret and the scroll
+    /// position stay with the document.
+    ///
+    /// ```
+    /// use kargui::rgb;
+    /// # let (mut source, doc_id) = (String::from("let x = 1;"), 1u32);
+    /// # kargui::test::example(|ui| {
+    /// ui.keyed(doc_id, |ui| {
+    ///     let editor = ui.code_editor(&mut source).colors(&[(0..3, rgb(0x0050a0))]).grow();
+    ///     let line = source[..editor.caret()].matches('\n').count() + 1;
+    ///     ui.label(format!("Line {line}"));
+    /// });
+    /// # });
+    /// ```
+    #[track_caller]
+    pub fn code_editor(&mut self, text: &mut String) -> CodeEditor<'_> {
+        let mono = self.cx.text.fonts.id(&Font::Monospace);
+        let (idx, id) = self.add(Kind::TextArea { value: String::new(), hint: String::new(), rows: 10, font: Some(mono), code: Some(Box::default()) }, Dir::Leaf);
+        let (changed, _) = self.edit(id, text, Field::Code);
+        if let Kind::TextArea { value, .. } = &mut self.tree.info[idx].kind {
+            *value = text.clone();
+        }
+        // 書体（等幅から始める。.font() が入れ直す）と字下げ（.indent() が入れ直す）は、作るたびに決め直す
+        if let Some(e) = self.cx.edits.get_mut(&id) {
+            e.font = Some(mono);
+            e.indent = None;
+        }
+        let composing = (self.cx.focus == Some(id) && !self.cx.preedit.is_empty()).then(|| self.cx.preedit.clone());
+        let (cursor, anchor) = self.cx.edits.get(&id).map_or((text.len(), text.len()), |e| (e.cursor.min(text.len()), e.anchor.min(text.len())));
+        CodeEditor { h: self.handle(idx, id), changed, composing, cursor, anchor }
     }
 
     /// 入力欄の書体を忘れる（作るたびに呼ぶ。.font() が同じフレームの中で入れ直す）
@@ -3352,11 +3423,12 @@ impl<'a> Ui<'a> {
     /// 入力欄の中の点 (x, y) に一番近い文字の境目（UTF-8 の位置）。前のフレームの文字の置き場所で並べ直して探す。
     /// 欄がまだ描かれていなければ None
     #[allow(clippy::too_many_arguments)]
-    fn text_index_at(&mut self, id: Id, s: &str, style: crate::text::TextStyle, multiline: bool, password: bool, x: f32, y: f32) -> Option<usize> {
+    fn text_index_at(&mut self, id: Id, s: &str, style: crate::text::TextStyle, field: Field, x: f32, y: f32) -> Option<usize> {
+        let (multiline, password) = (matches!(field, Field::Area | Field::Code), field == Field::Password);
         if multiline {
-            // 複数行: 押した点の行と位置（文字の左上と折り返しの幅）
+            // 複数行: 押した点の行と位置（文字の左上と折り返しの幅。コードの欄は折り返さない）
             let &(ox, oy, w, _) = self.cx.prev.areas.get(&id)?;
-            let laid = self.cx.text.layout_block(s, style, Some(w));
+            let laid = self.cx.text.layout_block(s, style, (field != Field::Code).then_some(w));
             return Some(edit::byte_of(s, laid.index_at_point(x - ox, y - oy)));
         }
         let &(_, text_x) = self.cx.prev.inputs.get(&id)?;
@@ -3373,8 +3445,11 @@ impl<'a> Ui<'a> {
 
     /// 焦点のある入力欄に、この回の入力を当てる。(変わったか, 送信したか)
     fn edit(&mut self, id: Id, s: &mut String, field: Field) -> (bool, bool) {
-        let multiline = field == Field::Area;
+        let code = field == Field::Code;
+        let multiline = field == Field::Area || code;
         let password = field == Field::Password;
+        // 上下の移動と Home・End で並べ直す時の折り返しの幅（コードの欄は折り返さない）
+        let wrap = |w: f32| (!code).then_some(w);
         if self.disabled {
             return (false, false);
         }
@@ -3389,11 +3464,15 @@ impl<'a> Ui<'a> {
             let (_, t) = self.cx.pending_commit.take().unwrap();
             self.cx.edits.get_mut(&id).unwrap().insert(s, &t, false);
         }
+        // アプリが頼んだ置き換え（CodeEditor::replace）
+        if code && self.cx.edits.get_mut(&id).unwrap().apply_pending(s) {
+            self.cx.reveal = Some(id);
+        }
         // 押した所（1 回目はキャレット、2 回押しは単語、3 回押しは全部か 1 行）
         if let Some((pid, x, y, shift, count)) = self.cx.pointer_text.filter(|p| p.0 == id) {
             let _ = pid;
             self.cx.pointer_text = None;
-            if let Some(at) = self.text_index_at(id, s, style, multiline, password, x, y) {
+            if let Some(at) = self.text_index_at(id, s, style, field, x, y) {
                 let st = self.cx.edits.get_mut(&id).unwrap();
                 match count {
                     // パスワードは単語を見せないので、2 回押しでも全部を選ぶ
@@ -3411,7 +3490,7 @@ impl<'a> Ui<'a> {
         // 押したまま動かした所: 押した所から、ここまでを選ぶ
         if let Some((_, x, y)) = self.cx.pointer_text_drag.filter(|p| p.0 == id) {
             self.cx.pointer_text_drag = None;
-            if let Some(at) = self.text_index_at(id, s, style, multiline, password, x, y) {
+            if let Some(at) = self.text_index_at(id, s, style, field, x, y) {
                 let st = self.cx.edits.get_mut(&id).unwrap();
                 st.move_to(at, true);
                 st.goal_x = None;
@@ -3452,12 +3531,26 @@ impl<'a> Ui<'a> {
                     st.clamp(s);
                 }
                 Event::Key { key, mods } => match key {
+                    // コードの欄: Tab で字下げ（Shift+Tab で戻す）、Enter で字下げを引き継ぐ、Home は行の頭の空白の後ろへ
+                    Key::Tab if code => {
+                        let unit = st.indent.clone().unwrap_or_else(|| DEFAULT_INDENT.to_string());
+                        if mods.shift {
+                            st.outdent(s, &unit);
+                        } else {
+                            st.indent(s, &unit);
+                        }
+                    }
+                    Key::Enter if code => {
+                        let unit = st.indent.clone().unwrap_or_else(|| DEFAULT_INDENT.to_string());
+                        st.newline(s, &unit);
+                    }
+                    Key::Home if code && !mods.ctrl => st.home(s, mods.shift),
                     Key::Enter if multiline => {
                         st.insert(s, "\n", true);
                     }
                     Key::Up | Key::Down | Key::PageUp | Key::PageDown if multiline => {
                         if let Some(&(_, _, w, view_h)) = cx.prev.areas.get(&id) {
-                            let laid = cx.text.layout_block(s, style, Some(w));
+                            let laid = cx.text.layout_block(s, style, wrap(w));
                             if let Some(to) = vertical_move(&laid, s, st, key, view_h) {
                                 st.move_to(to, mods.shift);
                             }
@@ -3465,7 +3558,7 @@ impl<'a> Ui<'a> {
                     }
                     Key::Home | Key::End if multiline && !mods.ctrl => {
                         if let Some(&(_, _, w, _)) = cx.prev.areas.get(&id) {
-                            let laid = cx.text.layout_block(s, style, Some(w));
+                            let laid = cx.text.layout_block(s, style, wrap(w));
                             let l = laid.lines[edit::line_of(&laid.lines, edit::utf16_of(s, st.cursor))];
                             let to = if key == Key::Home { l.start } else { l.end };
                             st.move_to(edit::byte_of(s, to), mods.shift);
@@ -4298,6 +4391,25 @@ impl Handle<'_> {
         self
     }
 
+    /// Puts the keyboard focus on this widget. Call it once, when the user asks for it (for
+    /// example the search field when a search bar opens with Ctrl+F), not in every frame.
+    ///
+    /// ```
+    /// # let (mut query, mut opened) = (String::new(), true);
+    /// # kargui::test::example(|ui| {
+    /// let field = ui.text_input(&mut query).hint("Search");
+    /// if std::mem::take(&mut opened) {
+    ///     field.focus();
+    /// }
+    /// # });
+    /// ```
+    pub fn focus(self) -> Self {
+        if !self.tree.info[self.idx].disabled {
+            self.cx.focus = Some(self.id);
+        }
+        self
+    }
+
     fn kind(&mut self) -> &mut Kind {
         &mut self.tree.info[self.idx].kind
     }
@@ -4369,6 +4481,21 @@ macro_rules! common {
             /// ```
             pub fn scroll_into_view(self) -> Self {
                 Self { h: self.h.scroll_into_view(), ..self }
+            }
+            /// Puts the keyboard focus on this widget. See [`Handle::focus`].
+            ///
+            /// ```
+            #[doc = $setup]
+            /// # let mut first = true;
+            /// # kargui::test::example(|ui| {
+            #[doc = concat!(" let w = ui.", $make, ";")]
+            /// if std::mem::take(&mut first) {
+            ///     w.focus();
+            /// }
+            /// # });
+            /// ```
+            pub fn focus(self) -> Self {
+                Self { h: self.h.focus(), ..self }
             }
             /// Shows a tooltip and gives screen readers a description. See [`Handle::tooltip`].
             ///
@@ -5181,6 +5308,270 @@ impl TextArea<'_> {
     /// # kargui::test::example(|ui| {
     /// let area = ui.text_area(&mut text);
     /// let busy = area.composing().is_some();
+    /// # let _ = busy;
+    /// # });
+    /// ```
+    pub fn composing(&self) -> Option<&str> {
+        self.composing.as_deref()
+    }
+}
+
+/// コードの欄の Tab が入れる物（CodeEditor::indent で変えない時）
+const DEFAULT_INDENT: &str = "    ";
+
+/// コードの欄（Ui::code_editor）の見た目。Kind::TextArea が持つ
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Code {
+    /// 文字の色（UTF-16 の範囲 [始め, 終わり) と色。始めの順で、重ならない）
+    pub colors: Vec<(usize, usize, Color)>,
+}
+
+/// UTF-8 の範囲と色を、UTF-16 の範囲と色にする（文字列を頭から 1 回だけたどる）。文字の境目に無い端は次の境目へ
+fn utf16_ranges(s: &str, ranges: &[(std::ops::Range<usize>, Color)]) -> Vec<(usize, usize, Color)> {
+    let n = s.len();
+    if s.is_ascii() {
+        return ranges.iter().map(|(r, c)| (r.start.min(n), r.end.min(n), *c)).filter(|&(a, b, _)| a < b).collect();
+    }
+    let (mut byte, mut pos16) = (0usize, 0usize);
+    let mut at = |b: usize| {
+        let b = b.min(n);
+        if b < byte {
+            // 順でない範囲（前へ戻る時）は、頭から数え直す
+            let mut i = b;
+            while !s.is_char_boundary(i) {
+                i += 1;
+            }
+            return edit::utf16_of(s, i);
+        }
+        while byte < b {
+            let c = s[byte..].chars().next().unwrap();
+            byte += c.len_utf8();
+            pos16 += c.len_utf16();
+        }
+        pos16
+    };
+    let mut out = Vec::with_capacity(ranges.len());
+    for (r, c) in ranges {
+        let a = at(r.start);
+        let b = at(r.end);
+        if a < b {
+            out.push((a, b, *c));
+        }
+    }
+    out
+}
+
+/// The text field for source code. See [`Ui::code_editor`].
+///
+/// ```
+/// # let mut source = String::new();
+/// # kargui::test::example(|ui| {
+/// let editor = ui.code_editor(&mut source).indent("\t").grow();
+/// if editor.changed() {
+///     // highlight the source again
+/// }
+/// # });
+/// ```
+pub struct CodeEditor<'t> {
+    h: Handle<'t>,
+    changed: bool,
+    composing: Option<String>,
+    cursor: usize,
+    anchor: usize,
+}
+
+common!(CodeEditor, " # let mut code = String::new();", "code_editor(&mut code)");
+
+impl CodeEditor<'_> {
+    /// Shows the text in `font` instead of the fixed-width font. See [`Font`].
+    ///
+    /// ```
+    /// use kargui::Font;
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).font(Font::family("Cascadia Mono"));
+    /// # });
+    /// ```
+    pub fn font(mut self, font: Font) -> Self {
+        let id = self.h.cx.text.fonts.id(&font);
+        if let Kind::TextArea { font: f, .. } = self.h.kind() {
+            *f = Some(id);
+        }
+        if let Some(e) = self.h.cx.edits.get_mut(&self.h.id) {
+            e.font = Some(id);
+        }
+        self
+    }
+    /// Gray text shown while the field is empty. Screen readers use it as the name.
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).hint("Write a program");
+    /// # });
+    /// ```
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        if let Kind::TextArea { hint: h, .. } = self.h.kind() {
+            *h = hint.into();
+        }
+        self
+    }
+    /// How many lines are visible when the field does not grow (the default is 10).
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).rows(20);
+    /// # });
+    /// ```
+    pub fn rows(mut self, rows: u32) -> Self {
+        if let Kind::TextArea { rows: r, .. } = self.h.kind() {
+            *r = rows.max(1);
+        }
+        self
+    }
+    /// What Tab inserts and Shift+Tab takes away: spaces (four by default; Tab then fills up
+    /// to the next multiple of their count) or `"\t"` (for Makefiles and Go).
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).indent("  ");
+    /// # });
+    /// ```
+    pub fn indent(self, unit: &str) -> Self {
+        if let Some(e) = self.h.cx.edits.get_mut(&self.h.id)
+            && !unit.is_empty() {
+                e.indent = Some(unit.to_string());
+            }
+        self
+    }
+    /// Colors parts of the text, for example the result of a syntax highlighter. Each item is
+    /// a byte range of the text and its color. Give the ranges in order and without overlaps;
+    /// text outside them has the normal text color. Pick colors that suit [`Ui::dark`].
+    ///
+    /// ```
+    /// use kargui::rgb;
+    /// # let mut code = String::from("fn main() {}");
+    /// # kargui::test::example(|ui| {
+    /// let keyword = if ui.dark() { rgb(0x80b0ff) } else { rgb(0x0040a0) };
+    /// ui.code_editor(&mut code).colors(&[(0..2, keyword)]);
+    /// # });
+    /// ```
+    pub fn colors(mut self, colors: &[(std::ops::Range<usize>, Color)]) -> Self {
+        if let Kind::TextArea { value, code: Some(c), .. } = self.h.kind() {
+            c.colors = utf16_ranges(value, colors);
+        }
+        self
+    }
+    /// Selects `range` (a byte range of the text; an empty range only moves the caret) and
+    /// scrolls it into view. The focus stays where it is, so a search field can select each
+    /// match while the user types; add [`CodeEditor::focus`] to go to the field as well. Call it
+    /// once, when the user asks for a place (an error's line, a search result, a symbol), not
+    /// in every frame.
+    ///
+    /// ```
+    /// # let mut code = String::from("a\nb\nc");
+    /// # let mut jump: Option<usize> = Some(4);
+    /// # kargui::test::example(|ui| {
+    /// let mut editor = ui.code_editor(&mut code);
+    /// if let Some(at) = jump.take() {
+    ///     editor = editor.select(at..at).focus();
+    /// }
+    /// # });
+    /// ```
+    pub fn select(mut self, range: std::ops::Range<usize>) -> Self {
+        let (a, b) = match self.h.kind() {
+            Kind::TextArea { value, .. } => {
+                let fix = |i: usize| {
+                    let mut i = i.min(value.len());
+                    while !value.is_char_boundary(i) {
+                        i -= 1;
+                    }
+                    i
+                };
+                (fix(range.start), fix(range.end))
+            }
+            _ => return self,
+        };
+        let id = self.h.id;
+        let st = self.h.cx.edits.entry(id).or_default();
+        st.move_to(a, false);
+        st.move_to(b, true);
+        st.goal_x = None;
+        self.h.cx.reveal = Some(id);
+        (self.anchor, self.cursor) = (a, b);
+        self
+    }
+    /// Replaces `range` (a byte range of the text as it is now) with `with`, as one step that
+    /// Undo takes back, and selects the new text. Call it several times in one frame to change
+    /// several places in one step (the ranges must not overlap). The text changes in the
+    /// next pass of the view, in the same frame, and [`CodeEditor::changed`] reports it then.
+    /// Use it for commands such as commenting out lines or replacing every match.
+    ///
+    /// ```
+    /// # let mut code = String::from("a = 1\nb = 2");
+    /// # let mut comment = true;
+    /// # kargui::test::example(|ui| {
+    /// let mut editor = ui.code_editor(&mut code);
+    /// if std::mem::take(&mut comment) {
+    ///     editor = editor.replace(0..0, "# ").replace(6..6, "# ");
+    /// }
+    /// # });
+    /// ```
+    pub fn replace(self, range: std::ops::Range<usize>, with: &str) -> Self {
+        let id = self.h.id;
+        self.h.cx.edits.entry(id).or_default().pending.push((range, with.to_string()));
+        self.h.cx.again = true;
+        self.h.cx.want_frame = true;
+        self
+    }
+    /// The caret's position in the text (a byte index), after this frame's typing.
+    ///
+    /// ```
+    /// # let mut code = String::from("a\nb");
+    /// # kargui::test::example(|ui| {
+    /// let editor = ui.code_editor(&mut code);
+    /// let line = code[..editor.caret()].matches('\n').count() + 1;
+    /// # let _ = line;
+    /// # });
+    /// ```
+    pub fn caret(&self) -> usize {
+        self.cursor
+    }
+    /// The selected part of the text as a byte range (empty, at the caret, when nothing is
+    /// selected).
+    ///
+    /// ```
+    /// # let mut code = String::from("hello");
+    /// # kargui::test::example(|ui| {
+    /// let editor = ui.code_editor(&mut code);
+    /// let picked = &code[editor.selection()];
+    /// # let _ = picked;
+    /// # });
+    /// ```
+    pub fn selection(&self) -> std::ops::Range<usize> {
+        self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
+    }
+    /// Whether the text changed in this frame.
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// if ui.code_editor(&mut code).changed() {
+    ///     // mark the file as edited
+    /// }
+    /// # });
+    /// ```
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+    /// The text the input method is composing (not yet in the value), if any.
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// let busy = ui.code_editor(&mut code).composing().is_some();
     /// # let _ = busy;
     /// # });
     /// ```
@@ -7033,6 +7424,8 @@ enum Field {
     Line,
     Area,
     Password,
+    /// コードの欄（複数行で、折り返さず、Tab で字下げする）
+    Code,
 }
 
 /// 複数行の入力欄で、上下の矢印と PageUp/PageDown の行き先（UTF-8 の位置）。行が変わらなければ None。

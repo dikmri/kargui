@@ -316,6 +316,8 @@ pub(crate) struct Prev {
     pub passwords: HashSet<Id>,
     /// 複数行の入力欄の、文字の左上（スクロールを入れた窓の座標）、折り返しの幅、見える高さ（物理ピクセル）
     pub areas: HashMap<Id, (f32, f32, f32, f32)>,
+    /// コードの欄（areas の中で、Tab を字下げに使う物）
+    pub code_fields: HashSet<Id>,
     /// 一覧の行の中の、焦点を持てる部品 → (一覧の id, 行の範囲)
     pub rows: HashMap<Id, (Id, Rect)>,
     /// 選べる一覧の行 → (一覧の id, 何行目)
@@ -527,6 +529,8 @@ pub(crate) struct Context {
     pub app_keys: Vec<(Key, Mods)>,
     /// キャレットが見えるようにスクロールする複数行の入力欄（打った・動かした時。描く時に使って消す）
     pub reveal: Option<Id>,
+    /// コードの欄で Esc を押した直後（次の Tab は字下げでなく焦点を移す。ほかのキーで消える）
+    pub tab_leaves: bool,
     /// 入力欄の中のクリック（場所と Shift）
     pub pointer_text: Option<(Id, f32, f32, bool, u8)>,
     /// 入力欄を押したまま動かした最後の位置（入力欄, x, y）。押した所から選ぶ
@@ -653,6 +657,7 @@ impl Context {
             keys: Vec::new(),
             app_keys: Vec::new(),
             reveal: None,
+            tab_leaves: false,
             pointer_text: None,
             pointer_text_drag: None,
             press_text: None,
@@ -1082,7 +1087,22 @@ impl Context {
     /// 入力を部品へ振り分ける。ビューの 1 回目の前に呼ぶ
     pub fn handle(&mut self, events: Vec<Event>) {
         for e in events {
+            // コードの欄は Tab を字下げに使う。Esc の直後の Tab だけは焦点を移す（キーボードで欄から出る道）
+            let in_code = self.focus.is_some_and(|f| self.prev.code_fields.contains(&f));
+            let leaves = match &e {
+                Event::Key { .. } => std::mem::take(&mut self.tab_leaves),
+                Event::Char(c) if !c.is_control() => std::mem::take(&mut self.tab_leaves),
+                _ => self.tab_leaves,
+            };
+            if in_code && matches!(e, Event::Key { key: Key::Escape, .. }) {
+                self.tab_leaves = true;
+            }
             match e {
+                Event::Key { key: Key::Tab, mods } if in_code && !leaves && !mods.ctrl && !mods.alt && self.top_popup().is_none() => {
+                    self.commit_preedit("tab");
+                    self.tooltip_hidden = None;
+                    self.keys.push(Event::Key { key: Key::Tab, mods });
+                }
                 Event::PointerDown { x, y, shift, count } => {
                     self.cancel_drag("pressed again");
                     self.commit_preedit("pointer");
