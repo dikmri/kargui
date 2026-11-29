@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `TextInput::select`: selects a range of a one-line field's text (or moves its caret), for example
+  to open an address field with the whole address selected so that typing replaces it. Like
+  `CodeEditor::select`, it does not move the focus; add `focus()` for that.
+
 Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
 missing):
 
