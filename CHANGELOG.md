@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Punctuation keys for shortcuts: `Key::Plus` (the key with "+" on it — "=" on US keyboards, ";" on
+  Japanese ones, as Windows' `VK_OEM_PLUS` — and the number pad's +), `Key::Minus`, `Key::Comma`,
+  `Key::Period`, `Key::Slash`, `Key::BracketLeft` and `Key::BracketRight` (Windows, X11, Wayland,
+  macOS). Ctrl++ and Ctrl+- zoom, Ctrl+, opens settings. Menus show them as "Ctrl++" and so on.
+  Text fields still type the characters once.
+
 Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
 missing):
 

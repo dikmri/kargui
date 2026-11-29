@@ -164,6 +164,21 @@ pub enum Key {
     Insert,
     /// The context menu key (on some keyboards called the Application key).
     ContextMenu,
+    /// The key with "+" on it ("=" on US keyboards, ";" on Japanese ones), and the number pad's +.
+    /// Ctrl with it usually zooms in.
+    Plus,
+    /// The key with "-" on it, and the number pad's -. Ctrl with it usually zooms out.
+    Minus,
+    /// The comma key.
+    Comma,
+    /// The period key.
+    Period,
+    /// The slash key.
+    Slash,
+    /// The key with "[" on it.
+    BracketLeft,
+    /// The key with "]" on it.
+    BracketRight,
 }
 
 /// Modifier keys held during a key press.

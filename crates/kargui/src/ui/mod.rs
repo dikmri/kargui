@@ -6242,6 +6242,13 @@ fn key_label(key: Key, mods: Mods) -> String {
         Key::PageUp => "PgUp".to_string(),
         Key::PageDown => "PgDn".to_string(),
         Key::ContextMenu => "Menu".to_string(),
+        Key::Plus => "+".to_string(),
+        Key::Minus => "-".to_string(),
+        Key::Comma => ",".to_string(),
+        Key::Period => ".".to_string(),
+        Key::Slash => "/".to_string(),
+        Key::BracketLeft => "[".to_string(),
+        Key::BracketRight => "]".to_string(),
         k => {
             let d = format!("{k:?}");
             d.strip_prefix("Num").map(str::to_string).unwrap_or(d)

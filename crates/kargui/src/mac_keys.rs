@@ -83,6 +83,14 @@ pub(crate) fn key_of(code: u16) -> Option<Key> {
         89 => Key::Num7,
         91 => Key::Num8,
         92 => Key::Num9,
+        // 記号のキー（US の配列の場所。24 は =、Shift で +）とテンキーの + -
+        24 | 69 => Key::Plus,
+        27 | 78 => Key::Minus,
+        43 => Key::Comma,
+        47 => Key::Period,
+        44 => Key::Slash,
+        33 => Key::BracketLeft,
+        30 => Key::BracketRight,
         _ => return None,
     })
 }
@@ -115,6 +123,8 @@ mod tests {
         assert_eq!((key_of(123), key_of(124), key_of(125), key_of(126)), (Some(Key::Left), Some(Key::Right), Some(Key::Down), Some(Key::Up)));
         assert_eq!((key_of(122), key_of(111)), (Some(Key::F1), Some(Key::F12)));
         assert_eq!(key_of(57), None, "Caps Lock は渡さない");
+        assert_eq!((key_of(24), key_of(69), key_of(27), key_of(78)), (Some(Key::Plus), Some(Key::Plus), Some(Key::Minus), Some(Key::Minus)), "= とテンキーの + は Plus");
+        assert_eq!((key_of(43), key_of(47), key_of(44), key_of(33), key_of(30)), (Some(Key::Comma), Some(Key::Period), Some(Key::Slash), Some(Key::BracketLeft), Some(Key::BracketRight)));
     }
 
     #[test]

@@ -20,6 +20,8 @@ if ui.shortcut(Key::S, Mods::CTRL | Mods::SHIFT) {
 # });
 ```
 
+記号のキーは、`Key::Plus`（「+」の書いてあるキー。US の配列では =、日本語の配列では ;。テンキーの + も）・`Key::Minus`・`Key::Comma`・`Key::Period`・`Key::Slash`・`Key::BracketLeft`・`Key::BracketRight` です。`ui.shortcut(Key::Plus, Mods::CTRL)` で大きくする、`ui.shortcut(Key::Comma, Mods::CTRL)` で設定を開く、のように使います。
+
 焦点のある部品が使うキーは、その部品へ先に渡します。入力欄は文字・数字・Enter・消すキー・Ctrl+A/C/V/X/Y/Z を、スライダーと選べる一覧は矢印を使います。それ以外（Ctrl+S、F5、閉じる物が無い時の Esc など）がアプリに届きます。`ui.enabled(false, ..)` の中では、いつも false です。
 
 ## 時間がたったら描き直す

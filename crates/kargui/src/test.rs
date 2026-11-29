@@ -2249,6 +2249,40 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_keys_reach_shortcuts_and_type_once_in_a_text_field() {
+        // ブラウザー（Search の Linux 版）の拡大・縮小（Ctrl++・Ctrl+-）と設定（Ctrl+,）に要る
+        #[derive(Default)]
+        struct Zoom {
+            text: String,
+            zoom: i32,
+            settings: bool,
+        }
+        impl App for Zoom {
+            fn view(&mut self, ui: &mut Ui) {
+                if ui.shortcut(Key::Plus, Mods::CTRL) {
+                    self.zoom += 1;
+                }
+                if ui.shortcut(Key::Minus, Mods::CTRL) {
+                    self.zoom -= 1;
+                }
+                if ui.shortcut(Key::Comma, Mods::CTRL) {
+                    self.settings = true;
+                }
+                ui.text_input(&mut self.text).label("Field");
+            }
+        }
+        let mut h = Harness::new(Zoom::default());
+        h.press_with(Key::Plus, Mods::CTRL).press_with(Key::Plus, Mods::CTRL).press_with(Key::Minus, Mods::CTRL).press_with(Key::Comma, Mods::CTRL);
+        assert_eq!((h.app().zoom, h.app().settings), (1, true));
+        // 入力欄に焦点があっても、Ctrl との組み合わせはアプリへ。記号は文字として 1 つだけ入る（窓は Key と Char を送る）
+        h.click("Field");
+        h.send(vec![Event::Key { key: Key::Minus, mods: Mods::NONE }, Event::Char('-'), Event::Key { key: Key::Period, mods: Mods::NONE }, Event::Char('.')]);
+        h.press_with(Key::Plus, Mods::CTRL);
+        assert_eq!(h.app().text, "-.");
+        assert_eq!(h.app().zoom, 2);
+    }
+
+    #[test]
     fn drawing_only_changes_matches_full_redraw_below_a_scrolling_canvas() {
         // 最初の描画層はキャンバスの範囲に限られるが、下のカードも一緒に動く
         struct Page;
