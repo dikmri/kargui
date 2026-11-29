@@ -292,4 +292,24 @@ pub(crate) enum Event {
     ContextMenu { x: f32, y: f32 },
     /// トレイのアイコンを押した・メニューの項目を選んだ（主の窓に届く）
     Tray(crate::ui::tray::TrayInput),
+    /// 外の絵の面（Ui::surface）へそのまま渡すポインターの入力。窓の座標（物理ピクセル）。窓は、ふつうの入力
+    /// （PointerDown など）と一緒に送る。面の上でなければ捨てる
+    RawPointer { x: f32, y: f32, kind: RawPointer, mods: Mods },
+    /// 外の絵の面へそのまま渡すキー（押した・離した）。窓は Key・Char と一緒に送る。面に焦点が無ければ捨てる
+    RawKey { code: u32, key: Option<Key>, text: String, down: bool, repeat: bool, mods: Mods },
+    /// 窓がキーボードの焦点を得た（true）・失った（false）
+    WindowFocus(bool),
+}
+
+/// 外の絵の面へ渡すポインターの入力の種類
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RawPointer {
+    /// 動いた（ボタンを押していなくても送る）
+    Move,
+    /// 窓から出た
+    Leave,
+    /// ボタンを押した・離した（count は続けて押した何回目か。離した時は 1）
+    Button { button: crate::surface::PointerButton, down: bool, count: u8 },
+    /// ホイール・タッチパッド（物理ピクセル。notches はホイールの刻みの数）
+    Wheel { dx: f32, dy: f32, notches: Option<(f32, f32)> },
 }

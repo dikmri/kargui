@@ -46,7 +46,7 @@ use crate::damage::Summary;
 use crate::ime_dbus;
 use crate::geom::{Color, IRect};
 use crate::ime;
-use crate::input::{A11yAction, Event, Key, Mods};
+use crate::input::{A11yAction, Event, Key, Mods, RawPointer};
 use crate::linux::{A11ySink, DOUBLE_CLICK_DIST, DOUBLE_CLICK_MS, Keyboard, PortalSettings, WHEEL_STEP, app_id, key_for};
 use crate::log;
 use crate::runtime::Runtime;
@@ -70,6 +70,8 @@ x11rb::atom_manager! {
         _NET_WM_ICON,
         _NET_ACTIVE_WINDOW,
         _NET_FRAME_EXTENTS,
+        _NET_WM_STATE,
+        _NET_WM_STATE_FULLSCREEN,
         UTF8_STRING,
         CLIPBOARD,
         TARGETS,
@@ -259,6 +261,8 @@ struct KeyInput {
     key: Option<Key>,
     mods: Mods,
     text: String,
+    /// X のキーの番号（外の絵の面へは evdev の番号 = これ - 8 で渡す）
+    code: u32,
 }
 
 /// IME の答えを待っているキー。アプリへ渡す中身は押した時に作っておく（答えを待つ間にアプリの 1 フレームが重いと、
@@ -361,6 +365,13 @@ impl Win {
         self.events.push(e);
         self.need_frame = true;
         self.why = "input";
+    }
+
+    /// 外の絵の面へそのまま渡す入力。面を描いていない窓では送らない（ポインターを動かすたびに描かないため）
+    fn push_raw(&mut self, e: Event) {
+        if !self.rt.cx.prev.surfaces.is_empty() {
+            self.push(e);
+        }
     }
 
     fn apply_a11y_actions(&mut self) {
@@ -745,6 +756,20 @@ impl State {
         self.xkb.as_ref().map_or(Mods::NONE, |k| k.mods())
     }
 
+    /// 何も描かないカーソル（深さ 1 の 1 × 1 の絵を 0 で塗り、形と覆いの両方に使う）
+    fn blank_cursor(&self) -> Option<u32> {
+        let pix = self.conn.generate_id().ok()?;
+        self.conn.create_pixmap(1, pix, self.root, 1, 1).ok()?;
+        let gc = self.conn.generate_id().ok()?;
+        self.conn.create_gc(gc, pix, &xproto::CreateGCAux::new().foreground(0)).ok()?;
+        self.conn.poly_fill_rectangle(pix, gc, &[xproto::Rectangle { x: 0, y: 0, width: 1, height: 1 }]).ok()?;
+        let cursor = self.conn.generate_id().ok()?;
+        self.conn.create_cursor(cursor, pix, pix, 0, 0, 0, 0, 0, 0, 0, 0).ok()?;
+        let _ = self.conn.free_gc(gc);
+        let _ = self.conn.free_pixmap(pix);
+        Some(cursor)
+    }
+
     /// ポインターの形を名前で決めて、窓に付ける（無い名前は古い名前で探す）
     fn set_cursor(&mut self, id: WinId, name: &'static str) {
         let Some(i) = self.index(id) else { return };
@@ -759,10 +784,35 @@ impl State {
             "move" => &["move", "fleur"],
             "nwse-resize" => &["nwse-resize", "bottom_right_corner"],
             "not-allowed" => &["not-allowed", "crossed_circle"],
+            // 外の絵の面の形（CSS の名前）。古い X のカーソルの名前でも探す
+            "crosshair" => &["crosshair", "cross"],
+            "wait" => &["wait", "watch"],
+            "progress" => &["progress", "left_ptr_watch", "watch"],
+            "help" => &["help", "question_arrow"],
+            "grab" => &["grab", "openhand", "hand1"],
+            "grabbing" => &["grabbing", "closedhand", "fleur"],
+            "nesw-resize" => &["nesw-resize", "bottom_left_corner"],
+            "col-resize" => &["col-resize", "sb_h_double_arrow"],
+            "row-resize" => &["row-resize", "sb_v_double_arrow"],
+            "all-scroll" => &["all-scroll", "fleur"],
+            "cell" => &["cell", "plus"],
+            "vertical-text" => &["vertical-text", "xterm"],
+            "copy" => &["copy", "dnd-copy"],
+            "alias" => &["alias", "dnd-link"],
+            "no-drop" => &["no-drop", "crossed_circle"],
+            "context-menu" => &["context-menu", "left_ptr"],
+            "zoom-in" => &["zoom-in"],
+            "zoom-out" => &["zoom-out"],
             _ => &["default", "left_ptr"],
         };
         let cursor = match self.cursors.get(name) {
             Some(&c) => c,
+            // 形を出さない（外の絵の面の Cursor::Hidden）: 何も描かない 1 × 1 のカーソルを作る
+            None if name == "none" => {
+                let blank = self.blank_cursor().unwrap_or(x11rb::NONE);
+                self.cursors.insert(name, blank);
+                blank
+            }
             None => {
                 let mut found = x11rb::NONE;
                 if let Some(h) = &self.cursor_handle {
@@ -797,6 +847,7 @@ impl State {
             PointerShape::Text => "text",
             PointerShape::Pointer => "pointer",
             PointerShape::Default => "default",
+            PointerShape::Surface(c) => c.css_name(),
         };
         self.set_cursor(id, name);
     }
@@ -806,7 +857,9 @@ impl State {
         self.py = y;
         self.pointer_win = Some(id);
         let left_down = self.left_down;
+        let mods = self.mods();
         let Some(w) = self.win(id) else { return };
+        w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Move, mods });
         let cx = &w.rt.cx;
         let inner_drag = cx.dnd.as_ref().is_some_and(|d| !d.external);
         if cx.drag.is_some() || cx.pressed.is_some() || cx.press_source.is_some() || inner_drag {
@@ -853,12 +906,14 @@ impl State {
         let mods = kb.mods();
         let key = key_for(kb.base_sym(code), kb.sym(code));
         let text = if mods.ctrl || mods.alt { String::new() } else { kb.utf8(code) };
-        Some(KeyInput { key, mods, text })
+        Some(KeyInput { key, mods, text, code })
     }
 
     fn deliver_key(&mut self, id: WinId, input: KeyInput, repeat: bool, how: &str) {
         let Some(w) = self.win(id) else { return };
-        let KeyInput { key, mods, text } = input;
+        let KeyInput { key, mods, text, code } = input;
+        let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+        w.push_raw(Event::RawKey { code: code.saturating_sub(8), key, text: typed, down: true, repeat, mods });
         if let Some(key) = key {
             if !repeat {
                 log::event("key", &format!("key={key:?} mods={mods:?}"), how);
@@ -881,7 +936,7 @@ impl State {
     fn send_key_to_ime(&mut self, win: WinId, code: u8, state: u16, time: u32, repeat: bool, release: bool) {
         let keyval = self.xkb.as_ref().map_or(0, |k| k.sym(code as u32));
         // IME が使わなかった時にアプリへ渡す中身は、押した今の状態で作っておく
-        let input = self.key_input(code as u32).unwrap_or(KeyInput { key: None, mods: Mods::NONE, text: String::new() });
+        let input = self.key_input(code as u32).unwrap_or(KeyInput { key: None, mods: Mods::NONE, text: String::new(), code: code as u32 });
         let Some(m) = self.ime.as_mut() else { return };
         let id = m.next_id;
         m.next_id += 1;
@@ -1322,6 +1377,7 @@ impl State {
                 if let Some(w) = self.win(e.event)
                     && w.focused != focused
                 {
+                    w.push(Event::WindowFocus(focused));
                     w.focused = focused;
                     w.a11y.update_window_focus_state(focused);
                     w.need_frame = true;
@@ -1336,7 +1392,9 @@ impl State {
                 self.update_shape();
             }
             XEvent::LeaveNotify(e) => {
+                let (px, py) = (self.px, self.py);
                 if let Some(w) = self.win(e.event) {
+                    w.push_raw(Event::RawPointer { x: px, y: py, kind: RawPointer::Leave, mods: Mods::NONE });
                     let had = w.rt.cx.hover.is_some();
                     let bar = w.rt.cx.bar_hover.take().is_some();
                     w.rt.cx.set_hover(None);
@@ -1370,6 +1428,11 @@ impl State {
             }
             XEvent::KeyRelease(e) => {
                 self.pressed.retain(|&k| k != e.detail);
+                if let Some(input) = self.key_input(e.detail as u32)
+                    && let Some(w) = self.win(e.event)
+                {
+                    w.push_raw(Event::RawKey { code: input.code.saturating_sub(8), key: input.key, text: String::new(), down: false, repeat: false, mods: input.mods });
+                }
                 // IME は離したキーも見る（Shift だけを押して離すと、かなと英字を切り替える IME がある）
                 if self.ime_takes(e.event) {
                     self.send_key_to_ime(e.event, e.detail, u16::from(e.state), e.time, false, true);
@@ -1418,12 +1481,36 @@ impl State {
         self.px = x;
         self.py = y;
         self.pointer_win = Some(id);
-        let shift = self.mods().shift;
+        let mods = self.mods();
+        let shift = mods.shift;
         let last_press = self.last_press;
         let scale = self.scale;
         let Some(w) = self.win(id) else { return };
         if button != 1 {
             log::event("button", &format!("button={button} pressed={pressed} x={x} y={y}{}", w.tag()), "ok");
+        }
+        // 外の絵の面へは、どのボタンもそのまま渡す（4〜7 はホイールの刻み。続けて押した数は左のボタンだけ数える）
+        {
+            use crate::surface::PointerButton as B;
+            let b = match button {
+                1 => Some(B::Left),
+                2 => Some(B::Middle),
+                3 => Some(B::Right),
+                8 => Some(B::Back),
+                9 => Some(B::Forward),
+                _ => None,
+            };
+            if let Some(b) = b {
+                let count = match (button, pressed, last_press) {
+                    (1, true, Some((t0, x0, y0, n))) if time.wrapping_sub(t0) <= DOUBLE_CLICK_MS && (x - x0).abs() <= DOUBLE_CLICK_DIST * scale && (y - y0).abs() <= DOUBLE_CLICK_DIST * scale => (n % 3) + 1,
+                    _ => 1,
+                };
+                w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button: b, down: pressed, count }, mods });
+            } else if pressed && (4..=7).contains(&button) {
+                let step = if button.is_multiple_of(2) { -1.0 } else { 1.0 };
+                let (dx, dy, notches) = if button <= 5 { (0.0, step * WHEEL_STEP, (0.0, step)) } else { (step * WHEEL_STEP, 0.0, (step, 0.0)) };
+                w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Wheel { dx, dy, notches: Some(notches) }, mods });
+            }
         }
         match (button, pressed) {
             (1, true) => {
@@ -1483,6 +1570,7 @@ impl State {
         let quit = std::mem::take(&mut w.rt.cx.quit);
         let dialog = w.rt.cx.file_dialog_request.take();
         let title = w.rt.cx.title_request.take();
+        let fullscreen = w.rt.cx.fullscreen_request.take();
         let requested = is_main.then(|| w.rt.cx.windows.clone());
         let tray = is_main.then(|| w.rt.cx.tray.clone());
         let show = w.rt.cx.show_request.take();
@@ -1503,6 +1591,15 @@ impl State {
         }
         if let Some((key, d)) = dialog {
             self.open_file_dialog(id, key, d);
+        }
+        // 全画面（Ui::set_fullscreen）: ウィンドウマネージャーに _NET_WM_STATE の追加・削除を頼む
+        if let Some(on) = fullscreen {
+            let a = self.atoms;
+            let data = [u32::from(on), a._NET_WM_STATE_FULLSCREEN, 0, 1, 0];
+            let ev = xproto::ClientMessageEvent::new(32, id, a._NET_WM_STATE, data);
+            let r = self.conn.send_event(false, self.root, EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT, ev);
+            let _ = self.conn.flush();
+            log::event("window.fullscreen", &format!("on={on}"), &format!("ok={}", r.is_ok()));
         }
         // 窓の題（Ui::set_title）
         if let Some(t) = title {

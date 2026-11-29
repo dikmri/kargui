@@ -558,6 +558,15 @@ pub(crate) fn build(tree: &Tree, cx: &Context, title: &str, warned: &mut HashSet
                 }
                 n
             }
+            // 外の絵の面: 中身は kargui には見えない。名前と、焦点を移せることだけを渡す
+            Kind::Surface { .. } => {
+                let mut n = Node::new(Role::Pane);
+                if let Some(l) = &info.label {
+                    n.set_label(l.clone());
+                }
+                n.add_action(Action::Focus);
+                n
+            }
             Kind::TitleBar { .. } => Node::new(Role::TitleBar),
             Kind::Toolbar => {
                 let mut n = Node::new(Role::Toolbar);

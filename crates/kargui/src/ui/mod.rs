@@ -153,6 +153,8 @@ pub(crate) enum Kind {
     Icon { icon: Icon, size: u32, weak: bool },
     /// 画像（大きさは論理ピクセル）
     Image { image: Image, w: u32, h: u32 },
+    /// 外の絵の面（Ui::surface）。cursor はポインターの形、ime は日本語入力を使う時の文字を打つ位置（面の論理ピクセル）
+    Surface { surface: crate::surface::Surface, cursor: crate::surface::Cursor, ime: Option<Rect> },
     /// ラジオボタン（tab_stop: グループの中で Tab が止まる 1 つ）
     Radio { selected: bool, text: String, tab_stop: bool },
     /// 区切り線
@@ -2224,6 +2226,59 @@ impl<'a> Ui<'a> {
         CanvasView { h: self.handle(idx, id), pointer, clicked_at }
     }
 
+    /// Shows pixels drawn outside kargui — a video, a web page, an emulator's screen — and gives
+    /// the input over them to the app as it came from the system (see [`SurfaceView::events`]):
+    /// every mouse button, the wheel with its exact amounts, keys pressed and released with their
+    /// physical numbers, and the input method's text. It takes the rest of the space (change it with
+    /// [`SurfaceView::width`] and [`SurfaceView::height`]).
+    ///
+    /// The pixels are drawn one to one with the screen's pixels from the top left corner: draw them
+    /// at [`SurfaceView::pixel_size`]. Write them from any thread with [`Surface::update`](crate::Surface::update)
+    /// and call [`Waker::wake`](crate::Waker::wake); only the parts you changed are redrawn.
+    ///
+    /// Clicking the surface gives it the keyboard focus. While it has the focus, it gets every key,
+    /// Tab included (Tab right after Escape moves the focus on, as in a code editor); keys also reach
+    /// [`Ui::shortcut`].
+    ///
+    /// ```
+    /// use kargui::{Surface, SurfaceEvent};
+    /// # let screen = Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// let view = ui.surface(&screen).label("Game");
+    /// for e in view.events() {
+    ///     if let SurfaceEvent::KeyDown { code, .. } = e {
+    ///         println!("pressed key {code}");
+    ///     }
+    /// }
+    /// if let Some((w, h)) = view.pixel_size() {
+    ///     // draw the next picture at w × h pixels into `screen`
+    /// #   let _ = (w, h);
+    /// }
+    /// # });
+    /// ```
+    #[track_caller]
+    pub fn surface(&mut self, surface: &crate::surface::Surface) -> SurfaceView<'_> {
+        use crate::surface::SurfaceEvent as S;
+        let (idx, id) = self.add(Kind::Surface { surface: surface.clone(), cursor: crate::surface::Cursor::Default, ime: None }, Dir::Leaf);
+        let l = &mut self.tree.layout[idx];
+        (l.width, l.height) = (Size::Fill(1.0), Size::Fill(1.0));
+        // 入力は入力を渡す回（ビューの 1 回目）にだけ届く。焦点の出入りは、どの回でも変わった時に 1 度だけ
+        let mut events = self.cx.surface_events.remove(&id).unwrap_or_default();
+        let has = !self.disabled && self.cx.focus == Some(id) && self.cx.window_focused;
+        if has != self.cx.surface_focus.contains(&id) {
+            if has {
+                self.cx.surface_focus.insert(id);
+                events.push(S::FocusIn);
+            } else {
+                self.cx.surface_focus.remove(&id);
+                events.push(S::FocusOut);
+            }
+        }
+        let rect = self.cx.prev.surfaces.get(&id).copied();
+        let scale = self.cx.scale;
+        SurfaceView { h: self.handle(idx, id), events, rect, scale, focused: has }
+    }
+
     /// A tree of items that open and close, such as folders or an outline. Build it in `f` with
     /// [`TreeBuilder::branch`] (an item with children; closed at first) and [`TreeBuilder::leaf`].
     /// Items are told apart by their keys. `*selected` is the selected item's key. Clicking an
@@ -3828,6 +3883,62 @@ impl<'a> Ui<'a> {
             self.cx.title = title.clone();
             self.cx.title_request = Some(title);
         }
+    }
+
+    /// Makes the window fill the screen without its frame (`true`), or brings it back (`false`),
+    /// for a video or a presentation. Calling it in every frame with the same value does nothing.
+    /// The user can also leave full screen through the system; [`Ui::is_fullscreen`] follows.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// if ui.button("Full screen").clicked() {
+    ///     let on = !ui.is_fullscreen();
+    ///     ui.set_fullscreen(on);
+    /// }
+    /// # });
+    /// ```
+    pub fn set_fullscreen(&mut self, on: bool) {
+        if on != self.cx.fullscreen {
+            self.cx.fullscreen = on;
+            self.cx.fullscreen_request = Some(on);
+        }
+    }
+
+    /// Whether the window fills the screen (see [`Ui::set_fullscreen`]).
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// assert!(!ui.is_fullscreen());
+    /// # });
+    /// ```
+    pub fn is_fullscreen(&self) -> bool {
+        self.cx.fullscreen
+    }
+
+    /// The text on the system clipboard, if there is text. Widgets copy and paste by themselves;
+    /// use this for content kargui does not see, such as a [`Surface`](crate::Surface)'s.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// ui.set_clipboard_text("hello");
+    /// assert_eq!(ui.clipboard_text().as_deref(), Some("hello"));
+    /// # });
+    /// ```
+    pub fn clipboard_text(&mut self) -> Option<String> {
+        self.cx.clipboard.get()
+    }
+
+    /// Puts `text` on the system clipboard.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// if ui.button("Copy link").clicked() {
+    ///     ui.set_clipboard_text("https://example.com/");
+    /// }
+    /// # });
+    /// ```
+    pub fn set_clipboard_text(&mut self, text: &str) {
+        self.cx.clipboard.set(text);
     }
 
     /// Switches between dark and light mode.
@@ -6832,6 +6943,151 @@ impl CanvasView<'_> {
     /// ```
     pub fn clicked_at(&self) -> Option<(f32, f32)> {
         self.clicked_at
+    }
+}
+
+/// Pixels drawn outside kargui and the input over them. See [`Ui::surface`].
+///
+/// ```
+/// use kargui::{Cursor, Rect, Surface};
+/// # let screen = Surface::new();
+/// # let caret = Some(Rect::new(10.0, 20.0, 1.0, 16.0));
+/// # kargui::test::example(|ui| {
+/// let view = ui.surface(&screen).cursor(Cursor::Text).ime(caret).label("Page");
+/// let _ = view.events();
+/// # });
+/// ```
+pub struct SurfaceView<'t> {
+    h: Handle<'t>,
+    events: Vec<crate::surface::SurfaceEvent>,
+    /// 前のフレームでの場所（物理ピクセル）
+    rect: Option<Rect>,
+    scale: f32,
+    focused: bool,
+}
+
+common!(SurfaceView, "# let screen = kargui::Surface::new();", "surface(&screen)");
+
+impl SurfaceView<'_> {
+    /// Sets the height. See [`Handle::height`].
+    ///
+    /// ```
+    /// # use kargui::Size;
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.surface(&screen).height(Size::Fixed(240.0));
+    /// # });
+    /// ```
+    pub fn height(self, size: Size) -> Self {
+        Self { h: self.h.height(size), ..self }
+    }
+
+    /// The input over the surface since the last frame, in order. Positions are in logical pixels
+    /// from the surface's top left corner.
+    ///
+    /// ```
+    /// use kargui::{PointerButton, SurfaceEvent};
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// for e in ui.surface(&screen).events() {
+    ///     if let SurfaceEvent::PointerDown { x, y, button: PointerButton::Right, .. } = e {
+    ///         println!("context menu at {x}, {y}");
+    ///     }
+    /// }
+    /// # });
+    /// ```
+    pub fn events(&self) -> &[crate::surface::SurfaceEvent] {
+        &self.events
+    }
+
+    /// Its size in logical pixels, as last drawn (`None` before it is first drawn).
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// if let Some((w, h)) = ui.surface(&screen).size() {
+    ///     assert!(w >= 0.0 && h >= 0.0);
+    /// }
+    /// # });
+    /// ```
+    pub fn size(&self) -> Option<(f32, f32)> {
+        self.rect.map(|r| (r.w / self.scale, r.h / self.scale))
+    }
+
+    /// Its size in the screen's pixels, as last drawn: the size to draw the pixels at.
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// if let Some((w, h)) = ui.surface(&screen).pixel_size() {
+    ///     screen.update(w, h, &[], |_| {});
+    /// }
+    /// # });
+    /// ```
+    pub fn pixel_size(&self) -> Option<(u32, u32)> {
+        self.rect.map(|r| (r.w.round().max(0.0) as u32, r.h.round().max(0.0) as u32))
+    }
+
+    /// The screen's pixels per logical pixel (1.5 at 150 %).
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// assert!(ui.surface(&screen).scale() > 0.0);
+    /// # });
+    /// ```
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// Whether the surface has the keyboard focus (and the window is in front).
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # kargui::test::example(|ui| {
+    /// let focused = ui.surface(&screen).has_focus();
+    /// # let _ = focused;
+    /// # });
+    /// ```
+    pub fn has_focus(&self) -> bool {
+        self.focused
+    }
+
+    /// The shape of the mouse pointer over the surface (the arrow if not set).
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # let over_link = true;
+    /// # kargui::test::example(|ui| {
+    /// ui.surface(&screen).cursor(if over_link { kargui::Cursor::Pointer } else { kargui::Cursor::Default });
+    /// # });
+    /// ```
+    pub fn cursor(mut self, cursor: crate::surface::Cursor) -> Self {
+        if let Kind::Surface { cursor: c, .. } = self.h.kind() {
+            *c = cursor;
+        }
+        self
+    }
+
+    /// Turns the input method on while the surface has the focus (`Some`), with the caret at
+    /// `caret` (logical pixels in the surface) so that the input method's window appears next to
+    /// it. The surface then gets [`SurfaceEvent::ImePreedit`](crate::SurfaceEvent::ImePreedit) and
+    /// [`SurfaceEvent::ImeCommit`](crate::SurfaceEvent::ImeCommit) and draws the text being
+    /// composed itself. Pass `None` where no text is typed (the input method is off).
+    ///
+    /// ```
+    /// # let screen = kargui::Surface::new();
+    /// # let editing = true;
+    /// # kargui::test::example(|ui| {
+    /// let caret = editing.then(|| kargui::Rect::new(40.0, 12.0, 1.0, 18.0));
+    /// ui.surface(&screen).ime(caret);
+    /// # });
+    /// ```
+    pub fn ime(mut self, caret: Option<Rect>) -> Self {
+        if let Kind::Surface { ime, .. } = self.h.kind() {
+            *ime = caret;
+        }
+        self
     }
 }
 

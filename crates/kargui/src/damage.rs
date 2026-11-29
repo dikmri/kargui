@@ -71,10 +71,28 @@ fn combine(acc: &mut u64, h: u64) {
 
 /// 一様な背景（不透明で角が丸くなく、範囲を覆う塗りつぶし）か。ずらしても崩れない
 fn is_uniform_cover(q: &crate::paint::Quad, clip: IRect) -> bool {
-    !q.is_glyph() && q.image_index().is_none() && q.color[3] >= 1.0 && q.extra[0] <= 0.0 && {
+    !q.is_glyph() && q.image_index().is_none() && q.surface_index().is_none() && q.color[3] >= 1.0 && q.extra[0] <= 0.0 && {
         let r = IRect::covering(q.bounds());
         r.x <= clip.x && r.y <= clip.y && r.right() >= clip.right() && r.bottom() >= clip.bottom()
     }
+}
+
+/// 外の絵の面の、窓の範囲 r（物理ピクセル）に描く所の書いた番号。面でなければ 0。
+/// 面の要約は、面の番号（id）と、タイルや帯ごとのこの番号で作る（書いていない所は描き直さない）
+fn surface_version(list: &DrawList, q: &crate::paint::Quad, r: IRect) -> u64 {
+    let Some(i) = q.surface_index() else { return 0 };
+    let Some(r) = IRect::covering(q.bounds()).intersect(&r) else { return 0 };
+    let local = IRect::new(r.x - q.rect[0] as i32, r.y - q.rect[1] as i32, r.w, r.h);
+    list.surfaces[i].lock().version_in(local)
+}
+
+/// 要約に入れる形の Quad（外の絵の面は、一覧の中の番号を除く。並びが変わっても同じ要約にする）
+fn hashed(q: &crate::paint::Quad) -> crate::paint::Quad {
+    let mut q = *q;
+    if q.surface_index().is_some() {
+        q.extra[1] = -1.0;
+    }
+    q
 }
 
 pub(crate) fn summarize(list: &DrawList, size: (i32, i32)) -> Summary {
@@ -87,10 +105,16 @@ pub(crate) fn summarize(list: &DrawList, size: (i32, i32)) -> Summary {
             None => {
                 for q in quads {
                     let Some(r) = IRect::covering(q.bounds()).intersect(&layer.clip) else { continue };
-                    let h = hash_quad(q, Some(layer.clip), 0.0);
+                    let h = hash_quad(&hashed(q), Some(layer.clip), 0.0);
+                    let surface = q.surface_index().is_some();
                     for ty in r.y.div_euclid(TILE)..=(r.bottom() - 1).div_euclid(TILE) {
                         for tx in r.x.div_euclid(TILE)..=(r.right() - 1).div_euclid(TILE) {
-                            combine(s.tiles.entry((tx, ty)).or_insert(0), h);
+                            let mut th = h;
+                            if surface {
+                                let v = surface_version(list, q, IRect::new(tx * TILE, ty * TILE, TILE, TILE).intersect(&r).unwrap_or_default());
+                                combine(&mut th, v);
+                            }
+                            combine(s.tiles.entry((tx, ty)).or_insert(0), th);
                         }
                     }
                 }
@@ -113,9 +137,16 @@ pub(crate) fn summarize(list: &DrawList, size: (i32, i32)) -> Summary {
                     if content.is_empty() {
                         continue;
                     }
-                    let h = hash_quad(q, nested, dy);
+                    let h = hash_quad(&hashed(q), nested, dy);
+                    let surface = q.surface_index().is_some();
                     for b in content.y.div_euclid(BAND)..=(content.bottom() - 1).div_euclid(BAND) {
-                        combine(e.bands.entry(b).or_insert(0), h);
+                        let mut bh = h;
+                        if surface {
+                            // 帯は中身の座標。窓の座標に戻して、面の書いた番号を見る
+                            let band = IRect::new(content.x, b * BAND - sc.offset, content.w, BAND);
+                            combine(&mut bh, surface_version(list, q, band));
+                        }
+                        combine(e.bands.entry(b).or_insert(0), bh);
                     }
                 }
             }

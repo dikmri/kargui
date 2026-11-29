@@ -152,7 +152,7 @@ fn intrinsic(cx: &mut Context, kind: &Kind, max_w: Option<f32>) -> Option<(f32, 
         Kind::SpinButton { .. } => (p(28.0), p(24.0)),
         Kind::TabClose => (p(22.0), p(22.0)),
         // 大きさは作る時に決める
-        Kind::Splitter { .. } | Kind::Canvas { .. } | Kind::ColumnGrip | Kind::DockGrip { .. } => (0.0, 0.0),
+        Kind::Splitter { .. } | Kind::Canvas { .. } | Kind::Surface { .. } | Kind::ColumnGrip | Kind::DockGrip { .. } => (0.0, 0.0),
         Kind::DateField { .. } => (p(160.0), p(sz::INPUT_H)),
         Kind::TimeField { .. } => (p(120.0), p(sz::INPUT_H)),
         Kind::CalendarDay { .. } => (p(36.0), p(32.0)),
@@ -545,6 +545,7 @@ impl Painter<'_> {
                 Kind::Slider { .. }
                     | Kind::Splitter { .. }
                     | Kind::Canvas { .. }
+                    | Kind::Surface { .. }
                     | Kind::ColumnGrip
                     | Kind::DockGrip { .. }
                     | Kind::TextArea { .. }
@@ -1527,6 +1528,23 @@ impl Painter<'_> {
                 self.prev.canvases.insert(id, r);
                 self.canvas(r, ops);
                 self.hit(tree, i, false, false);
+            }
+            // 外の絵の面: 画素は等倍で左上から。入力を面の座標にするため、場所を覚える
+            Kind::Surface { surface, cursor, ime } => {
+                self.prev.surfaces.insert(id, r);
+                self.prev.shapes.insert(id, crate::ui::context::PointerShape::Surface(*cursor));
+                if let Some(c) = ime {
+                    let s = self.cx.scale;
+                    let caret = Rect::new(r.x + c.x * s, r.y + c.y * s, (c.w * s).max(1.0), (c.h * s).max(1.0));
+                    self.prev.surface_ime.insert(id, caret);
+                    if self.cx.focus == Some(id) {
+                        self.cx.caret = Some(caret);
+                    }
+                }
+                self.d.push_clip(IRect::covering(r));
+                self.d.surface(r, surface);
+                self.d.pop_clip();
+                self.hit(tree, i, true, false);
             }
             // 合成が題の帯を描かない時に kargui が描く帯。焦点が無い窓は背景と同じ色にする（GNOME と同じ）。
             // ボタンはツールバーと同じく平らに描く。何も無い所は窓を動かす場所なので四角を覚える

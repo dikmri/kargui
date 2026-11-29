@@ -79,6 +79,7 @@ mod wayland;
 mod x11;
 mod raster;
 mod runtime;
+mod surface;
 pub mod test;
 mod text;
 mod theme;
@@ -97,6 +98,7 @@ pub use image::Image;
 pub use input::{Key, Mods};
 pub use locale::Locale;
 pub use log::set_logger;
+pub use surface::{Cursor, PointerButton, Surface, SurfaceEvent};
 pub use text::Font;
 pub use theme::Theme;
 pub use ui::{Align, Id, Size, SliderValue, Ui};
@@ -187,6 +189,8 @@ mod guide {
     struct Ja21ColorAndTime;
     #[doc = include_str!("../../../docs/guide/ja/22-rich-text.md")]
     struct Ja22RichText;
+    #[doc = include_str!("../../../docs/guide/ja/24-surfaces.md")]
+    struct Ja24Surfaces;
     #[doc = include_str!("../../../docs/guide/ja/README.md")]
     struct JaReadme;
     #[doc = include_str!("../../../docs/guide/en/01-first-app.md")]
@@ -233,6 +237,8 @@ mod guide {
     struct En21ColorAndTime;
     #[doc = include_str!("../../../docs/guide/en/22-rich-text.md")]
     struct En22RichText;
+    #[doc = include_str!("../../../docs/guide/en/24-surfaces.md")]
+    struct En24Surfaces;
     #[doc = include_str!("../../../docs/guide/en/README.md")]
     struct EnReadme;
     #[doc = include_str!("../../../README.md")]

@@ -588,6 +588,35 @@ if let Some(at) = canvas.label("Dots").clicked_at() {
 }
 ```
 
+### `pub fn surface(&mut self, surface: &crate::surface::Surface) -> SurfaceView<'_>`
+
+Shows pixels drawn outside kargui — a video, a web page, an emulator's screen — and gives
+the input over them to the app as it came from the system (see [`SurfaceView::events`]):
+every mouse button, the wheel with its exact amounts, keys pressed and released with their
+physical numbers, and the input method's text. It takes the rest of the space (change it with
+[`SurfaceView::width`] and [`SurfaceView::height`]).
+
+The pixels are drawn one to one with the screen's pixels from the top left corner: draw them
+at [`SurfaceView::pixel_size`]. Write them from any thread with [`Surface::update`](crate::Surface::update)
+and call [`Waker::wake`](crate::Waker::wake); only the parts you changed are redrawn.
+
+Clicking the surface gives it the keyboard focus. While it has the focus, it gets every key,
+Tab included (Tab right after Escape moves the focus on, as in a code editor); keys also reach
+[`Ui::shortcut`].
+
+```
+use kargui::{Surface, SurfaceEvent};
+let view = ui.surface(&screen).label("Game");
+for e in view.events() {
+    if let SurfaceEvent::KeyDown { code, .. } = e {
+        println!("pressed key {code}");
+    }
+}
+if let Some((w, h)) = view.pixel_size() {
+    // draw the next picture at w × h pixels into `screen`
+}
+```
+
 ### `pub fn tree<K: Clone + PartialEq + Hash>(&mut self, selected: &mut Option<K>, f: impl FnOnce(&mut TreeBuilder<K>)) -> TreeView<'_>`
 
 A tree of items that open and close, such as folders or an outline. Build it in `f` with
@@ -1143,6 +1172,47 @@ does nothing.
 
 ```
 ui.set_title(if edited { format!("● {name} - Editor") } else { format!("{name} - Editor") });
+```
+
+### `pub fn set_fullscreen(&mut self, on: bool)`
+
+Makes the window fill the screen without its frame (`true`), or brings it back (`false`),
+for a video or a presentation. Calling it in every frame with the same value does nothing.
+The user can also leave full screen through the system; [`Ui::is_fullscreen`] follows.
+
+```
+if ui.button("Full screen").clicked() {
+    let on = !ui.is_fullscreen();
+    ui.set_fullscreen(on);
+}
+```
+
+### `pub fn is_fullscreen(&self) -> bool`
+
+Whether the window fills the screen (see [`Ui::set_fullscreen`]).
+
+```
+assert!(!ui.is_fullscreen());
+```
+
+### `pub fn clipboard_text(&mut self) -> Option<String>`
+
+The text on the system clipboard, if there is text. Widgets copy and paste by themselves;
+use this for content kargui does not see, such as a [`Surface`](crate::Surface)'s.
+
+```
+ui.set_clipboard_text("hello");
+assert_eq!(ui.clipboard_text().as_deref(), Some("hello"));
+```
+
+### `pub fn set_clipboard_text(&mut self, text: &str)`
+
+Puts `text` on the system clipboard.
+
+```
+if ui.button("Copy link").clicked() {
+    ui.set_clipboard_text("https://example.com/");
+}
 ```
 
 ### `pub fn set_dark(&mut self, dark: bool)`

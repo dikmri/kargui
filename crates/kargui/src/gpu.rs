@@ -282,6 +282,9 @@ impl Gpu {
 
     /// 一覧を全部描き、画面に出す（Present）。sync が 0 なら待たずに出す
     pub fn render(&mut self, list: &DrawList, atlas: &mut Atlas, background: Color, sync: u32) -> Result<()> {
+        // 外の絵の面は、今の画素の写しの画像にして描く（面が変わった時だけ写し直す）
+        let with_images = list.surfaces_as_images();
+        let list = with_images.as_ref().unwrap_or(list);
         self.upload_atlas(atlas);
         // 画像の GPU の絵（一覧の番号の順）。このフレームで使わない画像の絵は捨てる
         let views: Vec<Option<ID3D11ShaderResourceView>> = list.images.iter().map(|img| self.image_view(img)).collect();
