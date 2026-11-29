@@ -1,15 +1,52 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-11-30)
 
-- Punctuation keys for shortcuts: `Key::Plus` (the key with "+" on it — "=" on US keyboards, ";" on
-  Japanese ones, as Windows' `VK_OEM_PLUS` — and the number pad's +), `Key::Minus`, `Key::Comma`,
-  `Key::Period`, `Key::Slash`, `Key::BracketLeft` and `Key::BracketRight` (Windows, X11, Wayland,
-  macOS). Ctrl++ and Ctrl+- zoom, Ctrl+, opens settings. Menus show them as "Ctrl++" and so on.
-  Text fields still type the characters once.
-- `TextInput::select`: selects a range of a one-line field's text (or moves its caret), for example
-  to open an address field with the whole address selected so that typing replaces it. Like
-  `CodeEditor::select`, it does not move the focus; add `focus()` for that.
+kargui was used to write real apps, and what they found missing was added: a code editor (a field
+for source code, tabs with close buttons, Shift+Enter in search fields, the window title, sideways
+scrolling) and a web browser ported to Linux (surfaces that show pixels drawn outside kargui with the
+input over them as the system gave it, full screen, the clipboard for content outside text fields,
+shortcuts with punctuation keys, selecting a text field's text from the app).
+
+Upgrading from 0.5 (nothing was removed, and no public type changed shape):
+
+- `Key` has new values for punctuation keys (`Plus`, `Minus`, `Comma`, `Period`, `Slash`,
+  `BracketLeft`, `BracketRight`). `Key` is `#[non_exhaustive]`, so code that matches it already has
+  a `_` arm. Shortcuts such as Ctrl+- that never arrived before now reach `Ui::shortcut`.
+- Tests: `Harness::click` and the other ways of pressing a widget by name now press the middle of
+  the part that shows when a scroll area cuts the widget off, as a user would. A test that pressed
+  a half-hidden widget and expected to miss it now hits it.
+
+Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
+missing):
+
+- `Ui::code_editor`: a text field for source code. It works like `Ui::text_area` (typing, the
+  input method, selection, copy and paste, undo, screen readers) and adds a fixed-width font, line
+  numbers, long lines that scroll sideways instead of wrapping, and a band under the caret's line.
+  Tab indents (every selected line when the selection spans lines) and Shift+Tab outdents; Enter
+  keeps the indent and adds one after `{`, `[`, `(` or `:`; Home goes to the first letter, then to
+  the line start; Escape then Tab moves the focus on. `CodeEditor::colors` colors byte ranges (for
+  syntax highlighting), `CodeEditor::caret`, `CodeEditor::selection` and `CodeEditor::select` read
+  and move the caret (without taking the focus), `CodeEditor::indent` sets what Tab inserts, and `CodeEditor::replace` changes
+  the text as one step that Undo takes back.
+- `Handle::focus`, and `focus()` on every widget: puts the keyboard focus on the widget, for example
+  the search field when a search bar opens with Ctrl+F.
+- `Ui::split_keep_bottom`: two panes one above the other where the bottom pane keeps its height when
+  the window is resized (an output panel below an editor).
+- Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like
+  wrapped ones, so long code stays fast to edit.
+- `Ui::closable_tabs`: tabs with a close button inside each heading (for documents).
+  `Tabs::closed` tells which one was closed; Delete on a heading closes it too. The close buttons
+  are not Tab stops, and screen readers hear them as buttons named "Close" and the tab's name.
+- `TextInput::submitted_with`: whether Enter was pressed with given modifier keys, for example
+  Shift+Enter to go back to the previous match in a search field. `TextInput::submitted` stays true
+  for Enter with or without Shift.
+- `Ui::set_title`: changes the window's title while the app runs (the system's title bar, taskbar
+  and window switcher, kargui's own title bar, and the window's name for screen readers), for
+  example to the open document's name. `Harness::title` reads it in tests.
+- Sideways scrolling: a tilting wheel, a touchpad moving sideways and Shift+wheel scroll a
+  `Ui::code_editor` sideways (Windows, X11, Wayland, macOS). Elsewhere Shift+wheel still scrolls up
+  and down (Windows, X11, Wayland; on macOS the system turns it sideways, as in other Mac apps).
 
 Added while porting a web browser (Search) to Linux with kargui, where the pages are drawn by
 WebKitGTK and shown inside a kargui window:
@@ -42,37 +79,14 @@ WebKitGTK and shown inside a kargui window:
   is not in a kargui text field.
 - Tests: `Harness::move_to` and `Harness::click_button`; the other `Harness` input reaches surfaces
   too, in the form the system would send it.
-
-Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
-missing):
-
-- `Ui::code_editor`: a text field for source code. It works like `Ui::text_area` (typing, the
-  input method, selection, copy and paste, undo, screen readers) and adds a fixed-width font, line
-  numbers, long lines that scroll sideways instead of wrapping, and a band under the caret's line.
-  Tab indents (every selected line when the selection spans lines) and Shift+Tab outdents; Enter
-  keeps the indent and adds one after `{`, `[`, `(` or `:`; Home goes to the first letter, then to
-  the line start; Escape then Tab moves the focus on. `CodeEditor::colors` colors byte ranges (for
-  syntax highlighting), `CodeEditor::caret`, `CodeEditor::selection` and `CodeEditor::select` read
-  and move the caret (without taking the focus), `CodeEditor::indent` sets what Tab inserts, and `CodeEditor::replace` changes
-  the text as one step that Undo takes back.
-- `Handle::focus`, and `focus()` on every widget: puts the keyboard focus on the widget, for example
-  the search field when a search bar opens with Ctrl+F.
-- `Ui::split_keep_bottom`: two panes one above the other where the bottom pane keeps its height when
-  the window is resized (an output panel below an editor).
-- Text fields without wrapping that hold more than one line are laid out a paragraph at a time, like
-  wrapped ones, so long code stays fast to edit.
-- `Ui::closable_tabs`: tabs with a close button inside each heading (for documents).
-  `Tabs::closed` tells which one was closed; Delete on a heading closes it too. The close buttons
-  are not Tab stops, and screen readers hear them as buttons named "Close" and the tab's name.
-- `TextInput::submitted_with`: whether Enter was pressed with given modifier keys, for example
-  Shift+Enter to go back to the previous match in a search field. `TextInput::submitted` stays true
-  for Enter with or without Shift.
-- `Ui::set_title`: changes the window's title while the app runs (the system's title bar, taskbar
-  and window switcher, kargui's own title bar, and the window's name for screen readers), for
-  example to the open document's name. `Harness::title` reads it in tests.
-- Sideways scrolling: a tilting wheel, a touchpad moving sideways and Shift+wheel scroll a
-  `Ui::code_editor` sideways (Windows, X11, Wayland, macOS). Elsewhere Shift+wheel still scrolls up
-  and down (Windows, X11, Wayland; on macOS the system turns it sideways, as in other Mac apps).
+- Punctuation keys for shortcuts: `Key::Plus` (the key with "+" on it — "=" on US keyboards, ";" on
+  Japanese ones, as Windows' `VK_OEM_PLUS` — and the number pad's +), `Key::Minus`, `Key::Comma`,
+  `Key::Period`, `Key::Slash`, `Key::BracketLeft` and `Key::BracketRight` (Windows, X11, Wayland,
+  macOS). Ctrl++ and Ctrl+- zoom, Ctrl+, opens settings. Menus show them as "Ctrl++" and so on.
+  Text fields still type the characters once.
+- `TextInput::select`: selects a range of a one-line field's text (or moves its caret), for example
+  to open an address field with the whole address selected so that typing replaces it. Like
+  `CodeEditor::select`, it does not move the focus; add `focus()` for that.
 
 Fixed:
 
