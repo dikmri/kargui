@@ -1,5 +1,5 @@
-<!-- source: ja/02-widgets.md fnv=20762cedb078aa1e -->
-<!-- covers: Ui::label Ui::heading Ui::button Ui::checkbox Ui::toggle Ui::dark_mode_switch Ui::segmented Ui::text_input Ui::text_area TextArea::hint TextArea::rows Ui::slider Label::weak Label::small Label::bold Label::size Button::primary Button::small Button::enabled Ui::enabled Ui::popup Ui::dialog Handle::tooltip Ui::icon Ui::icon_button Button::icon Ui::image Image::from_rgba Image::open Toggled::changed Toggled::strike Slider::changed sig=a0f2ab3741c86140 -->
+<!-- source: ja/02-widgets.md fnv=841cc01d03e30413 -->
+<!-- covers: Ui::label Ui::heading Ui::button Ui::checkbox Ui::toggle Ui::dark_mode_switch Ui::segmented Ui::text_input TextInput::select Ui::text_area TextArea::hint TextArea::rows Ui::slider Label::weak Label::small Label::bold Label::size Button::primary Button::small Button::enabled Ui::enabled Ui::popup Ui::dialog Handle::tooltip Ui::icon Ui::icon_button Button::icon Ui::image Image::from_rgba Image::open Toggled::changed Toggled::strike Slider::changed sig=29405c2740831398 -->
 # Widgets
 
 Widgets are created with methods on `ui`. Widgets that change a value take the state with `&mut`; ask the return value what happened.
@@ -78,6 +78,21 @@ if field.submitted() {
 ```
 
 To select text, drag across it or click with Shift held. A double-click selects a word and a triple-click all of it (one line in a multi-line field); Ctrl+A also selects all.
+
+To select from the app, use `.select(range)` (a byte range): for example to open a field with all its text selected, so that typing replaces it. Add `.focus()` to move the focus there too. Call it once, when the field opens.
+
+```rust
+# let mut url = String::from("https://example.com/");
+# let mut opened = true;
+# kargui::test::example(|ui| {
+let mut field = ui.text_input(&mut url).label("Address");
+if std::mem::take(&mut opened) {
+    let all = 0..url.len();
+    field = field.select(all).focus();
+}
+# let _ = field;
+# });
+```
 
 For several lines, use `ui.text_area(..)`. Enter starts a new line, long lines wrap, and what does not fit scrolls. The arrows, Home/End (start and end of the line), Ctrl+Home/End (start and end of the text) and Page Up/Down move the caret. Since Enter makes a new line, use a shortcut such as Ctrl+Enter for sending.
 

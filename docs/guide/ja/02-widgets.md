@@ -1,4 +1,4 @@
-<!-- covers: Ui::label Ui::heading Ui::button Ui::checkbox Ui::toggle Ui::dark_mode_switch Ui::segmented Ui::text_input Ui::text_area TextArea::hint TextArea::rows Ui::slider Label::weak Label::small Label::bold Label::size Button::primary Button::small Button::enabled Ui::enabled Ui::popup Ui::dialog Handle::tooltip Ui::icon Ui::icon_button Button::icon Ui::image Image::from_rgba Image::open Toggled::changed Toggled::strike Slider::changed sig=a0f2ab3741c86140 -->
+<!-- covers: Ui::label Ui::heading Ui::button Ui::checkbox Ui::toggle Ui::dark_mode_switch Ui::segmented Ui::text_input TextInput::select Ui::text_area TextArea::hint TextArea::rows Ui::slider Label::weak Label::small Label::bold Label::size Button::primary Button::small Button::enabled Ui::enabled Ui::popup Ui::dialog Handle::tooltip Ui::icon Ui::icon_button Button::icon Ui::image Image::from_rgba Image::open Toggled::changed Toggled::strike Slider::changed sig=29405c2740831398 -->
 # 部品
 
 部品は `ui` のメソッドで作ります。値を変える部品には `&mut` で状態を渡し、戻り値で何が起きたかを聞きます。
@@ -77,6 +77,21 @@ if field.submitted() {
 ```
 
 文字を選ぶには、押したまま引っ張るか、Shift を押しながら押します。2 回押すと単語を、3 回押すと全部（何行も書く欄では 1 行）を選びます。Ctrl+A でも全部を選べます。
+
+アプリから選ぶ時は `.select(範囲)` を使います（範囲はバイトの位置）。今の文字を全部選んだ欄を開いて、打つと置き換わるようにする、といった時です。焦点も移すなら `.focus()` を続けます。開いた時に 1 度だけ呼びます。
+
+```rust
+# let mut url = String::from("https://example.com/");
+# let mut opened = true;
+# kargui::test::example(|ui| {
+let mut field = ui.text_input(&mut url).label("アドレス");
+if std::mem::take(&mut opened) {
+    let all = 0..url.len();
+    field = field.select(all).focus();
+}
+# let _ = field;
+# });
+```
 
 何行も書く欄は `ui.text_area(..)` です。Enter で改行が入り、長い行は折り返して、入りきらない分はスクロールします。上下の矢印・Home/End（行の始めと終わり）・Ctrl+Home/End（全体の始めと終わり）・PageUp/PageDown でキャレットが動きます。Enter を改行に使うので、送る操作には Ctrl+Enter などのショートカットを使います。
 

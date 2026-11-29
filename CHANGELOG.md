@@ -7,6 +7,9 @@
   `Key::Period`, `Key::Slash`, `Key::BracketLeft` and `Key::BracketRight` (Windows, X11, Wayland,
   macOS). Ctrl++ and Ctrl+- zoom, Ctrl+, opens settings. Menus show them as "Ctrl++" and so on.
   Text fields still type the characters once.
+- `TextInput::select`: selects a range of a one-line field's text (or moves its caret), for example
+  to open an address field with the whole address selected so that typing replaces it. Like
+  `CodeEditor::select`, it does not move the focus; add `focus()` for that.
 
 Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
 missing):

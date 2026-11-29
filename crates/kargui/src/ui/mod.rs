@@ -5304,6 +5304,45 @@ impl TextInput<'_> {
     pub fn submitted_with(&self, mods: Mods) -> bool {
         self.submit == Some(mods)
     }
+    /// Selects `range` (a byte range of the text; an empty range only moves the caret), so that
+    /// typing replaces it. The focus stays where it is; add [`TextInput::focus`] to go to the
+    /// field as well. Call it once, when the field opens with text to replace (an address field
+    /// opened with Ctrl+L, a rename field), not in every frame.
+    ///
+    /// ```
+    /// # let mut url = String::from("https://example.com/");
+    /// # let mut editing = true;
+    /// # kargui::test::example(|ui| {
+    /// let mut field = ui.text_input(&mut url).label("Address");
+    /// if std::mem::take(&mut editing) {
+    ///     let all = 0..url.len();
+    ///     field = field.select(all).focus();
+    /// }
+    /// # let _ = field;
+    /// # });
+    /// ```
+    pub fn select(mut self, range: std::ops::Range<usize>) -> Self {
+        let (a, b) = match self.h.kind() {
+            Kind::TextInput { value, .. } => {
+                let fix = |i: usize| {
+                    let mut i = i.min(value.len());
+                    while !value.is_char_boundary(i) {
+                        i -= 1;
+                    }
+                    i
+                };
+                (fix(range.start), fix(range.end))
+            }
+            _ => return self,
+        };
+        let id = self.h.id;
+        let st = self.h.cx.edits.entry(id).or_default();
+        st.move_to(a, false);
+        st.move_to(b, true);
+        st.goal_x = None;
+        self
+    }
+
     /// The text the input method is composing, if any (shown underlined in the field, not yet in the value).
     ///
     /// ```

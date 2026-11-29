@@ -2283,6 +2283,37 @@ mod tests {
     }
 
     #[test]
+    fn a_text_field_can_select_its_text_so_that_typing_replaces_it() {
+        // ブラウザー（Search の Linux 版）のアドレスの欄: Ctrl+L で今のアドレスを全部選んで開き、打つと置き換わる
+        struct Address {
+            url: String,
+            open: bool,
+        }
+        impl App for Address {
+            fn view(&mut self, ui: &mut Ui) {
+                if ui.shortcut(Key::L, Mods::CTRL) {
+                    self.open = true;
+                }
+                let mut field = ui.text_input(&mut self.url).label("Address");
+                if std::mem::take(&mut self.open) {
+                    let all = 0..self.url.len();
+                    field = field.select(all).focus();
+                }
+                let _ = field;
+            }
+        }
+        let mut h = Harness::new(Address { url: "https://example.com/".into(), open: false });
+        h.press_with(Key::L, Mods::CTRL).type_text("kargui.dev");
+        assert_eq!(h.app().url, "kargui.dev");
+        // 範囲が空ならキャレットを動かすだけ（文字の途中の位置は前の文字の境目に寄せる）
+        h.app_mut().url = "あいう".into();
+        h.frame();
+        h.press_with(Key::L, Mods::CTRL);
+        h.press(Key::Right).type_text("x");
+        assert_eq!(h.app().url, "あいうx");
+    }
+
+    #[test]
     fn drawing_only_changes_matches_full_redraw_below_a_scrolling_canvas() {
         // 最初の描画層はキャンバスの範囲に限られるが、下のカードも一緒に動く
         struct Page;
