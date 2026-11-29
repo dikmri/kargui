@@ -34,6 +34,10 @@ missing):
 
 Fixed:
 
+- `Harness::click` (and `double_click`, `right_click`, `drag`…) pressed the middle of a widget's whole
+  rectangle, even when a scroll area cut off part of it; a widget half hidden at the scroll area's
+  edge was then missed. It now presses the middle of the part that shows. (`examples/settings`
+  failed on Linux this way, where the text is a little taller than on Windows.)
 - `Ui::fill` inside `Ui::title_bar` did not grow where kargui draws the title bar (Windows with
   `Options::custom_title_bar`, GNOME), so widgets meant for the right end sat next to the ones on the
   left. It now takes the rest of the bar as in a row; the empty part still moves the window.

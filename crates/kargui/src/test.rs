@@ -854,9 +854,16 @@ impl<A: App> Harness<A> {
         let rt = self.cur();
         let named: Vec<usize> = (0..rt.tree.info.len()).filter(|&i| a11y::name_of(&rt.tree, i).as_deref() == Some(name)).collect();
         let usable = |i: usize| rt.tree.info[i].kind.interactive() && !rt.tree.info[i].disabled;
+        // 押すのは見えている所の真ん中（スクロールする入れ物の端で切れた部品は、見えている所だけが当たる）。
+        // 見えていない部品は、置いた場所の真ん中
+        let middle = |i: usize| {
+            let id = rt.tree.info[i].id;
+            let r = rt.cx.prev.hits.iter().rev().find(|h| h.id == id).map_or(rt.tree.layout[i].rect, |h| h.rect);
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
         let on_top = |i: usize| {
-            let r = rt.tree.layout[i].rect;
-            rt.cx.hit(r.x + r.w / 2.0, r.y + r.h / 2.0).is_some_and(|h| h.id == rt.tree.info[i].id)
+            let (x, y) = middle(i);
+            rt.cx.hit(x, y).is_some_and(|h| h.id == rt.tree.info[i].id)
         };
         // メニューやダイアログが開いている間は、利用者はその中を押す（外を押すと閉じる）
         let top_layer = rt.tree.overlays.iter().rev().find(|o| o.kind != crate::ui::OverlayKind::Tooltip).map(|o| o.idx);
@@ -869,8 +876,7 @@ impl<A: App> Harness<A> {
             .or(named.iter().copied().find(|&i| rt.tree.info[i].kind.interactive()))
             .or(named.first().copied())
             .unwrap_or_else(|| panic!("no widget named {name:?}; on screen: {:?}", self.names()));
-        let r = rt.tree.layout[i].rect;
-        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        middle(i)
     }
 
     /// Clicks at a point (physical pixels from the window's top left), for widgets that share a
@@ -2213,6 +2219,33 @@ mod tests {
         h.rt.cx.bar_hover = None;
         h.frame();
         step(&mut h, "棒から離れる");
+    }
+
+    #[test]
+    fn click_presses_the_visible_part_of_a_widget_half_hidden_by_a_scroll_area() {
+        // Linux で examples/settings の試験が落ちた: スクロールする入れ物の下の端で、トグルが半分だけ見えていた。
+        // 試験台は部品全体の真ん中（見えない所との境目）を押していて、何にも当たらなかった。
+        // 利用者が押せるのは見えている所なので、見えている所の真ん中を押す
+        #[derive(Default)]
+        struct Page {
+            on: bool,
+        }
+        impl App for Page {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.scroll(|ui| {
+                    ui.space(70.0);
+                    ui.toggle(&mut self.on, "Half hidden");
+                    ui.space(200.0);
+                })
+                .height(Size::Fixed(80.0));
+            }
+        }
+        let mut h = Harness::new(Page::default());
+        let r = h.find("Half hidden").unwrap();
+        let list = h.rt.cx.prev.lists[0].rect;
+        assert!(r.y < list.bottom() && r.bottom() > list.bottom(), "the toggle should cross the bottom edge: {r:?} {list:?}");
+        h.click("Half hidden");
+        assert!(h.app().on);
     }
 
     #[test]
