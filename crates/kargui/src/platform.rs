@@ -691,6 +691,14 @@ fn key_of(vk: VIRTUAL_KEY) -> Option<Key> {
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
         VK_INSERT => Key::Insert,
+        // 記号のキー: VK_OEM_PLUS は + の書いてあるキー（US は =、日本語は ;）。テンキーの + - も
+        VK_OEM_PLUS | VK_ADD => Key::Plus,
+        VK_OEM_MINUS | VK_SUBTRACT => Key::Minus,
+        VK_OEM_COMMA => Key::Comma,
+        VK_OEM_PERIOD => Key::Period,
+        VK_OEM_2 => Key::Slash,
+        VK_OEM_4 => Key::BracketLeft,
+        VK_OEM_6 => Key::BracketRight,
         _ => return None,
     })
 }
