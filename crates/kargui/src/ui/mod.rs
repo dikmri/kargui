@@ -7014,7 +7014,9 @@ impl SurfaceView<'_> {
         self.rect.map(|r| (r.w / self.scale, r.h / self.scale))
     }
 
-    /// Its size in the screen's pixels, as last drawn: the size to draw the pixels at.
+    /// Its size in the screen's pixels, as last drawn: the size to draw the pixels at. When it
+    /// changes (the window opens or is resized), kargui runs one more frame, so the next view sees
+    /// the new size even without input.
     ///
     /// ```
     /// # let screen = kargui::Surface::new();

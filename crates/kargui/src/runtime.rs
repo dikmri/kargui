@@ -120,6 +120,8 @@ impl Runtime {
             draw::layout(&mut tree, &mut self.cx);
             draw::paint(&tree, &mut self.cx, &mut self.draw);
         }
+        // 描いた時に頼まれたフレーム（外の絵の面の描く場所が変わった）
+        want |= std::mem::take(&mut self.cx.want_frame);
         // このフレームで使われなかった動き（部品が消えた・アプリが呼ばなくなった）を捨てる
         let frame = self.cx.frame_no;
         self.cx.anims.retain(|_, a| a.seen == frame);

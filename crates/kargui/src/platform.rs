@@ -2010,7 +2010,7 @@ impl State {
                 let shift = mods_now().shift;
                 log::event("wheel", &format!("delta={delta} x={} y={} shift={shift}", p.x, p.y), "ok");
                 if shift {
-                    self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: -delta / 120.0 * WHEEL_STEP });
+                    self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: -delta / 120.0 * WHEEL_STEP, shift: true });
                 } else {
                     self.push(Event::Wheel { x: p.x as f32, y: p.y as f32, dy: -delta / 120.0 * WHEEL_STEP });
                 }
@@ -2026,7 +2026,7 @@ impl State {
                 log::event("hwheel", &format!("delta={delta} x={} y={}", p.x, p.y), "ok");
                 let notch = delta / 120.0;
                 self.push_raw(Event::RawPointer { x: p.x as f32, y: p.y as f32, kind: RawPointer::Wheel { dx: notch * WHEEL_STEP, dy: 0.0, notches: Some((notch, 0.0)) }, mods: mods_now() });
-                self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: delta / 120.0 * WHEEL_STEP });
+                self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: delta / 120.0 * WHEEL_STEP, shift: false });
                 Some(LRESULT(0))
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
