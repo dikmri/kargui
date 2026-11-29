@@ -1884,8 +1884,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 let s = st.pointer_scale();
                 let mut dy = if v120 != 0 { v120 as f32 / 120.0 * WHEEL_STEP } else { value as f32 * s };
                 let mut dx = if h120 != 0 { h120 as f32 / 120.0 * WHEEL_STEP } else { hvalue as f32 * s };
-                // Shift+ホイールは横（コードの欄など）
-                if st.mods().shift && dx == 0.0 {
+                // Shift+ホイールは横（コードの欄など。横に動かせる物が無ければ kargui が縦に戻す）
+                let from_shift = st.mods().shift && dx == 0.0 && dy != 0.0;
+                if from_shift {
                     (dx, dy) = (dy, 0.0);
                 }
                 if let Some(i) = st.pointer_index() {
@@ -1905,7 +1906,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     }
                     if dx != 0.0 {
                         log::event("hwheel", &format!("source={source:?} value120={h120} value={hvalue:.2} x={x} y={y}"), &format!("dx={dx:.1}"));
-                        st.windows[i].push(Event::HWheel { x, y, dx });
+                        st.windows[i].push(Event::HWheel { x, y, dx, shift: from_shift });
                     }
                 }
             }

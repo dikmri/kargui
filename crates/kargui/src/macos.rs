@@ -1720,7 +1720,7 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
             let dx = if ev.hasPreciseScrollingDeltas() { -ev.scrollingDeltaX() as f32 } else { -ev.deltaX() as f32 * WHEEL_STEP };
             if dx != 0.0 && inside(w, x, y) {
                 log::event("hwheel", &format!("x={x:.0} y={y:.0} precise={}", ev.hasPreciseScrollingDeltas()), &format!("dx={dx:.1}"));
-                w.push(Event::HWheel { x, y, dx });
+                w.push(Event::HWheel { x, y, dx, shift: false });
             }
             true
         }

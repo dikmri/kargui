@@ -1531,6 +1531,12 @@ impl Painter<'_> {
             }
             // 外の絵の面: 画素は等倍で左上から。入力を面の座標にするため、場所を覚える
             Kind::Surface { surface, cursor, ime } => {
+                // 描く場所（大きさ）が前のフレームと変わったら、もう 1 フレーム回す。アプリは次のビューで
+                // SurfaceView::pixel_size の新しい大きさを受け取る（入力も Waker::wake も無い時も。開いた直後、
+                // 窓の大きさを変えた後）
+                if self.cx.prev.surfaces.get(&id) != Some(&r) {
+                    self.cx.want_frame = true;
+                }
                 self.prev.surfaces.insert(id, r);
                 self.prev.shapes.insert(id, crate::ui::context::PointerShape::Surface(*cursor));
                 if let Some(c) = ime {

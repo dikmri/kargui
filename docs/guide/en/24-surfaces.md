@@ -1,4 +1,4 @@
-<!-- source: ja/24-surfaces.md fnv=7d713e28ea5416cf -->
+<!-- source: ja/24-surfaces.md fnv=57a5f3c37a21f72a -->
 <!-- covers: Ui::surface Surface Surface::new Surface::size Surface::set Surface::update SurfaceView::events SurfaceView::size SurfaceView::pixel_size SurfaceView::scale SurfaceView::has_focus SurfaceView::cursor SurfaceView::ime SurfaceView::height SurfaceEvent PointerButton Cursor Harness::move_to Harness::click_button Ui::set_fullscreen Ui::is_fullscreen Ui::clipboard_text Ui::set_clipboard_text sig=b8f8f0fe5d3d274e -->
 # Surfaces, full screen and the clipboard
 
@@ -34,7 +34,9 @@ impl App for Player {
   That is the order of Wayland's and X11's `ARGB8888` and of Windows' 32-bit bitmaps.
 - A surface is drawn one to one with the window's pixels, from its top left corner.
   `pixel_size()` is the size to draw at (screen pixels), `size()` the size in logical pixels and
-  `scale()` the scale. They are `None` until the surface is first drawn.
+  `scale()` the scale. They are `None` until the surface is first drawn. When the place changes
+  (the window opens or is resized), kargui runs one more frame, so the next view has the new size
+  even without input.
 - `update(width, height, &[changed rectangles], |pixels| …)` redraws only the rectangles you
   changed: a blinking caret redraws only around the caret. When the size changes, the pixels are
   cleared to transparent and everything is redrawn. `set(width, height, &pixels)` replaces the

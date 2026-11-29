@@ -63,7 +63,11 @@ fn with_raw(events: Vec<Event>) -> Vec<Event> {
             Event::PointerUp { x, y } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Button { button: B::Left, down: false, count: 1 }, mods: Mods::NONE }],
             Event::PointerMove { x, y } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Move, mods: Mods::NONE }],
             Event::Wheel { x, y, dy } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: 0.0, dy: *dy, notches: None }, mods: Mods::NONE }],
-            Event::HWheel { x, y, dx } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: *dx, dy: 0.0, notches: None }, mods: Mods::NONE }],
+            // Shift+ホイールから作った物は、窓と同じく Shift で横にする前の量（縦）を面へ渡す
+            Event::HWheel { x, y, dx, shift: false } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: *dx, dy: 0.0, notches: None }, mods: Mods::NONE }],
+            Event::HWheel { x, y, dx, shift: true } => {
+                vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: 0.0, dy: *dx, notches: None }, mods: Mods { shift: true, ..Mods::NONE } }]
+            }
             Event::Key { key, mods } => vec![
                 Event::RawKey { code: 0, key: Some(*key), text: String::new(), down: true, repeat: false, mods: *mods },
                 Event::RawKey { code: 0, key: Some(*key), text: String::new(), down: false, repeat: false, mods: *mods },
@@ -4222,18 +4226,56 @@ mod tests {
         let id = id_named(&h, "Code");
         let r = h.find("Code").unwrap();
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        h.send(vec![Event::HWheel { x, y, dx: 200.0 }]);
+        h.send(vec![Event::HWheel { x, y, dx: 200.0, shift: false }]);
         assert_eq!(h.rt.cx.edit_scroll.get(&id).copied(), Some(200.0));
         // 右の端より先へは行かない（描く時に寄せる）
-        h.send(vec![Event::HWheel { x, y, dx: 100_000.0 }]);
+        h.send(vec![Event::HWheel { x, y, dx: 100_000.0, shift: false }]);
         let max = h.rt.cx.edit_scroll[&id];
         assert!(max > 200.0 && max < 10_000.0, "{max}");
-        h.send(vec![Event::HWheel { x, y, dx: -1.0e9 }]);
+        h.send(vec![Event::HWheel { x, y, dx: -1.0e9, shift: false }]);
         assert_eq!(h.rt.cx.edit_scroll[&id], 0.0);
         // コードの欄の外では何もしない。縦のホイールは今までどおり縦
         let b = h.find("After").unwrap();
-        h.send(vec![Event::HWheel { x: b.x + 4.0, y: b.y + 4.0, dx: 200.0 }]);
+        h.send(vec![Event::HWheel { x: b.x + 4.0, y: b.y + 4.0, dx: 200.0, shift: false }]);
         assert_eq!(h.rt.cx.edit_scroll[&id], 0.0);
+    }
+
+    #[test]
+    fn shift_and_the_wheel_still_scroll_down_where_nothing_scrolls_sideways() {
+        // Shift+ホイールを横のホイールにしてから（0.6 の前）、コードの欄の無い所では何も動かなくなっていた。
+        // 横に動かせる物（コードの欄）の上でなければ、今までどおり縦に動かす。横に倒すホイールやタッチパッドの
+        // 横の動き（shift: false）は縦にしない
+        struct Rows;
+        impl App for Rows {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.scroll(|ui| {
+                    for i in 0..60 {
+                        ui.label(format!("Row {i}"));
+                    }
+                })
+                .height(Size::Fixed(200.0));
+            }
+        }
+        let mut h = Harness::new(Rows);
+        let top = h.find("Row 5").unwrap().y;
+        let list = h.rt.cx.prev.lists[0].rect;
+        let (x, y) = (list.x + 10.0, list.y + 10.0);
+        let mut wheel = Harness::new(Rows);
+        wheel.send(vec![Event::Wheel { x, y, dy: 48.0 }]);
+        let down = wheel.find("Row 5").unwrap().y;
+        assert!(down < top);
+        h.send(vec![Event::HWheel { x, y, dx: 48.0, shift: false }]);
+        assert_eq!(h.find("Row 5").unwrap().y, top, "横の動きは一覧を縦に動かさない");
+        h.send(vec![Event::HWheel { x, y, dx: 48.0, shift: true }]);
+        assert_eq!(h.find("Row 5").unwrap().y, down, "Shift+ホイールは縦のホイールと同じだけ動かす");
+        // コードの欄の上の Shift+ホイールは、今までどおり横
+        let mut h = Harness::new(CodeApp::default());
+        h.app_mut().src = format!("{}\nend", "x".repeat(400));
+        h.frame();
+        let id = id_named(&h, "Code");
+        let r = h.find("Code").unwrap();
+        h.send(vec![Event::HWheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dx: 200.0, shift: true }]);
+        assert_eq!(h.rt.cx.edit_scroll.get(&id).copied(), Some(200.0));
     }
 
     #[test]
@@ -8239,9 +8281,7 @@ second line".into() })
     #[test]
     fn a_surface_draws_its_pixels_one_to_one_and_redraws_only_what_changed() {
         let mut h = Harness::with_size(Player::new(), 400.0, 300.0, 1.5);
-        // 大きさは描いた後で分かる
-        assert_eq!(h.app().size, None);
-        h.frame();
+        // 大きさは描いた後で分かる（描く場所が変わったので kargui がもう 1 フレーム回し、開いた直後に分かる）
         let (pw, ph) = h.app().size.unwrap();
         assert!(pw > 300 && ph > 300, "{pw}x{ph}");
         // 縦じまの絵を書く
@@ -8403,5 +8443,25 @@ second line".into() })
         h.app_mut().cursor = crate::Cursor::Hidden;
         h.frame();
         assert_eq!(h.rt.cx.pointer_shape(r.x + 5.0, r.y + 5.0), PointerShape::Surface(crate::Cursor::Hidden));
+    }
+
+    #[test]
+    fn a_surface_gets_one_more_frame_when_where_it_is_drawn_changes() {
+        // pixel_size は前のフレームで描いた大きさ。描く場所が変わっても kargui が次のフレームを回さなかったので、
+        // 入力も Waker::wake も無いアプリは、開いた直後と窓の大きさを変えた後に新しい大きさを受け取れなかった
+        // （Windows の実際の窓で、面が空のまま止まった）
+        let mut h = Harness::with_size(Player::new(), 400.0, 300.0, 1.0);
+        let r = h.find("Screen").unwrap();
+        assert_eq!(h.app().size, Some((r.w.round() as u32, r.h.round() as u32)), "開いた直後");
+        h.rt.resize(600.0, 450.0, 1.0);
+        h.frame();
+        let first = r.w;
+        let r = h.find("Screen").unwrap();
+        assert!(r.w > first, "{r:?}");
+        assert_eq!(h.app().size, Some((r.w.round() as u32, r.h.round() as u32)), "窓の大きさを変えた後");
+        // 場所が変わらなければ、もう 1 フレームは頼まない（描き続けない）
+        let frames = h.rt.frames;
+        h.frame();
+        assert_eq!(h.rt.frames, frames + 1);
     }
 }

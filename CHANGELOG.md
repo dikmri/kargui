@@ -32,7 +32,9 @@ WebKitGTK and shown inside a kargui window:
 - `SurfaceView::cursor` and `Cursor`: the pointer's shape over a surface, with CSS's names
   (Wayland's cursor-shape protocol, X cursor themes with the old names as fallbacks, Windows'
   standard cursors). `Cursor::Hidden` hides it.
-- `SurfaceView::size`, `pixel_size`, `scale` and `has_focus`.
+- `SurfaceView::size`, `pixel_size`, `scale` and `has_focus`. When the place where a surface is
+  drawn changes (the window opens or is resized), kargui runs one more frame, so the app gets the
+  new `pixel_size` without waiting for input.
 - `Ui::set_fullscreen` and `Ui::is_fullscreen` (Wayland `set_fullscreen`, X11
   `_NET_WM_STATE_FULLSCREEN`, Windows without the frame over the monitor, macOS
   `toggleFullScreen:`). On Wayland the state follows the compositor's configure.
@@ -69,7 +71,8 @@ missing):
   and window switcher, kargui's own title bar, and the window's name for screen readers), for
   example to the open document's name. `Harness::title` reads it in tests.
 - Sideways scrolling: a tilting wheel, a touchpad moving sideways and Shift+wheel scroll a
-  `Ui::code_editor` sideways (Windows, X11, Wayland, macOS).
+  `Ui::code_editor` sideways (Windows, X11, Wayland, macOS). Elsewhere Shift+wheel still scrolls up
+  and down (Windows, X11, Wayland; on macOS the system turns it sideways, as in other Mac apps).
 
 Fixed:
 

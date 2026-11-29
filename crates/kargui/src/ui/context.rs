@@ -916,6 +916,11 @@ impl Context {
         self.focus.filter(|f| (self.prev.inputs.contains_key(f) && !self.prev.passwords.contains(f)) || self.prev.surface_ime.contains_key(f))
     }
 
+    /// (x, y) で見えている、横にスクロールするコードの欄（Ui::code_editor）
+    fn code_field_at(&self, x: f32, y: f32) -> Option<Id> {
+        self.prev.lists.iter().rev().find(|l| l.rect.contains(x, y) && !self.hidden(l.order, x, y) && self.prev.code_fields.contains(&l.id)).map(|l| l.id)
+    }
+
     /// 外の絵の面 id へ入力を送る（次のビューで Ui::surface が受け取る）
     fn surface_event(&mut self, id: Id, e: crate::surface::SurfaceEvent) {
         self.surface_events.entry(id).or_default().push(e);
@@ -1202,6 +1207,12 @@ impl Context {
     /// 入力を部品へ振り分ける。ビューの 1 回目の前に呼ぶ
     pub fn handle(&mut self, events: Vec<Event>) {
         for e in events {
+            // Shift+ホイール（窓の処理が横のホイールにした物）は、ポインターの下に横に動かせる物（コードの欄）が
+            // 無ければ、今までどおり縦に動かす
+            let e = match e {
+                Event::HWheel { x, y, dx, shift: true } if self.code_field_at(x, y).is_none() => Event::Wheel { x, y, dy: dx },
+                e => e,
+            };
             // コードの欄は Tab を字下げに使う。Esc の直後の Tab だけは焦点を移す（キーボードで欄から出る道）
             // 外の絵の面も、Tab を自分で使う（ページの中で焦点を動かすなど）。Esc の直後の Tab で出る
             let in_code = self.focus.is_some_and(|f| self.prev.code_fields.contains(&f) || self.prev.surfaces.contains_key(&f));
@@ -1391,12 +1402,12 @@ impl Context {
                     }
                 }
                 // 横のホイール: ポインターの下のコードの欄（折り返さない欄）を横にスクロールする。右の端は描く時に寄せる
-                Event::HWheel { x, y, dx } => {
+                Event::HWheel { x, y, dx, .. } => {
                     if self.top_dialog().is_some_and(|d| !d.rect.contains(x, y)) {
                         continue;
                     }
-                    if let Some(l) = self.prev.lists.iter().rev().find(|l| l.rect.contains(x, y) && !self.hidden(l.order, x, y) && self.prev.code_fields.contains(&l.id)) {
-                        let v = self.edit_scroll.entry(l.id).or_insert(0.0);
+                    if let Some(id) = self.code_field_at(x, y) {
+                        let v = self.edit_scroll.entry(id).or_insert(0.0);
                         *v = (*v + dx).max(0.0);
                     }
                 }

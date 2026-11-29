@@ -1539,7 +1539,7 @@ impl State {
                 let d = if button == 4 { -WHEEL_STEP } else { WHEEL_STEP };
                 if shift {
                     log::event("hwheel", &format!("button={button} x={x} y={y} shift=true"), &format!("dx={d:.1}"));
-                    w.push(Event::HWheel { x, y, dx: d });
+                    w.push(Event::HWheel { x, y, dx: d, shift: true });
                 } else {
                     log::event("wheel", &format!("button={button} x={x} y={y}"), &format!("dy={d:.1}"));
                     w.push(Event::Wheel { x, y, dy: d });
@@ -1549,7 +1549,7 @@ impl State {
             (6, true) | (7, true) => {
                 let dx = if button == 6 { -WHEEL_STEP } else { WHEEL_STEP };
                 log::event("hwheel", &format!("button={button} x={x} y={y}"), &format!("dx={dx:.1}"));
-                w.push(Event::HWheel { x, y, dx });
+                w.push(Event::HWheel { x, y, dx, shift: false });
             }
             _ => {}
         }
