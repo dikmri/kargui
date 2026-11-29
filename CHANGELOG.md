@@ -74,7 +74,9 @@ WebKitGTK and shown inside a kargui window:
   new `pixel_size` without waiting for input.
 - `Ui::set_fullscreen` and `Ui::is_fullscreen` (Wayland `set_fullscreen`, X11
   `_NET_WM_STATE_FULLSCREEN`, Windows without the frame over the monitor, macOS
-  `toggleFullScreen:`). On Wayland the state follows the compositor's configure.
+  `toggleFullScreen:`). On Wayland the state follows the compositor's configure. On Windows,
+  entering or leaving full screen does not bring the window to the front, so an app may call it
+  while another app is in front; a window that is in front still covers the taskbar.
 - `Ui::clipboard_text` and `Ui::set_clipboard_text`: the system clipboard's text, for content that
   is not in a kargui text field.
 - Tests: `Harness::move_to` and `Harness::click_button`; the other `Harness` input reaches surfaces
