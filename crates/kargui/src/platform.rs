@@ -40,7 +40,7 @@ use crate::gdi::Gdi;
 use crate::geom::{Color, IRect};
 use crate::gpu::Gpu;
 use crate::ime;
-use crate::input::{A11yAction, Event, Key, Mods};
+use crate::input::{A11yAction, Event, Key, Mods, RawPointer};
 use crate::log;
 
 use crate::runtime::Runtime;
@@ -104,6 +104,8 @@ enum Post {
     Show(HWND, SHOW_WINDOW_CMD),
     /// 窓の題を変える（Ui::set_title。WM_SETTEXT が窓の処理に届くので借りの外で）
     Title(HWND, String),
+    /// 全画面にする・戻す（Ui::set_fullscreen。窓の形と場所を変えると知らせが届くので借りの外で）
+    Fullscreen(HWND, bool),
     /// 窓のメニューを画面の (x, y) に出す（kargui が描く題の帯の右クリック。メニューは閉じるまで窓の知らせを
     /// 受け続けるので、借りの外で出す）
     WindowMenu(HWND, i32, i32),
@@ -691,6 +693,14 @@ fn key_of(vk: VIRTUAL_KEY) -> Option<Key> {
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
         VK_INSERT => Key::Insert,
+        // 記号のキー: VK_OEM_PLUS は + の書いてあるキー（US は =、日本語は ;）。テンキーの + - も
+        VK_OEM_PLUS | VK_ADD => Key::Plus,
+        VK_OEM_MINUS | VK_SUBTRACT => Key::Minus,
+        VK_OEM_COMMA => Key::Comma,
+        VK_OEM_PERIOD => Key::Period,
+        VK_OEM_2 => Key::Slash,
+        VK_OEM_4 => Key::BracketLeft,
+        VK_OEM_6 => Key::BracketRight,
         _ => return None,
     })
 }
@@ -698,6 +708,44 @@ fn key_of(vk: VIRTUAL_KEY) -> Option<Key> {
 fn mods_now() -> Mods {
     let down = |vk: VIRTUAL_KEY| unsafe { GetKeyState(vk.0 as i32) } < 0;
     Mods { shift: down(VK_SHIFT), ctrl: down(VK_CONTROL), alt: down(VK_MENU) }
+}
+
+thread_local! {
+    /// 全画面にする前の窓の形と場所（戻す時に使う）
+    static BEFORE_FULLSCREEN: std::cell::RefCell<std::collections::HashMap<isize, (isize, WINDOWPLACEMENT)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// 窓を全画面にする（枠を外してモニターいっぱいに広げる）・元の形と場所に戻す
+fn set_fullscreen(hwnd: HWND, on: bool) {
+    unsafe {
+        let key = hwnd.0 as isize;
+        if on {
+            if BEFORE_FULLSCREEN.with(|b| b.borrow().contains_key(&key)) {
+                return;
+            }
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let mut wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            let _ = GetWindowPlacement(hwnd, &mut wp);
+            BEFORE_FULLSCREEN.with(|b| b.borrow_mut().insert(key, (style, wp)));
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW.0 as isize));
+            let r = mi.rcMonitor;
+            let ok = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            log::event("window.fullscreen", "on=true", &format!("{ok:?}"));
+        } else if let Some((style, wp)) = BEFORE_FULLSCREEN.with(|b| b.borrow_mut().remove(&key)) {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+            let _ = SetWindowPlacement(hwnd, &wp);
+            let ok = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            log::event("window.fullscreen", "on=false", &format!("{ok:?}"));
+        }
+    }
+}
+
+/// キーの物理的な番号（lParam の 16〜23 ビットの走査コード。拡張キーは 0xE000 を足す）
+fn scan_code(lp: LPARAM) -> u32 {
+    let code = ((lp.0 >> 16) & 0xff) as u32;
+    if lp.0 & (1 << 24) != 0 { 0xE000 | code } else { code }
 }
 
 fn lo(v: isize) -> i32 {
@@ -893,6 +941,7 @@ fn do_post(p: Post) {
                 let r = unsafe { SetWindowTextW(hwnd, &HSTRING::from(title.as_str())) };
                 log::event("window.title", &title, &format!("{r:?}"));
             }
+            Post::Fullscreen(hwnd, on) => set_fullscreen(hwnd, on),
             Post::WindowMenu(hwnd, x, y) => show_window_menu(hwnd, x, y),
             Post::Tray(hwnd, op, old) => {
                 crate::tray_win::apply(hwnd, &op);
@@ -1110,6 +1159,9 @@ impl State {
             self.post.push(Post::Title(self.hwnd, t));
             self.sync_csd();
         }
+        if let Some(on) = self.rt.cx.fullscreen_request.take() {
+            self.post.push(Post::Fullscreen(self.hwnd, on));
+        }
         // ファイルのダイアログは、描いた後で借りの外で出す
         if let Some((key, d)) = self.rt.cx.file_dialog_request.take() {
             self.post.push(Post::FileDialog(self.hwnd, key, d));
@@ -1286,6 +1338,19 @@ impl State {
     fn push(&mut self, e: Event) {
         self.events.push(e);
         self.need_frame = true;
+    }
+
+    /// 外の絵の面へそのまま渡す入力。面を描いていない窓では送らない（ポインターを動かすたびに描かないため）
+    fn push_raw(&mut self, e: Event) {
+        if !self.rt.cx.prev.surfaces.is_empty() {
+            self.push(e);
+        }
+    }
+
+    /// 外の絵の面へ、ボタンを押した・離したことを渡す（位置は lParam、窓の座標）
+    fn raw_button(&mut self, lp: LPARAM, button: crate::surface::PointerButton, down: bool, count: u8) {
+        let (x, y) = (lo(lp.0) as f32, hi(lp.0) as f32);
+        self.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button, down, count }, mods: mods_now() });
     }
 
     /// このフレームのトレイの中身を、OS に出した物と比べ、変わった物だけを送る（送るのは借りの外）
@@ -1654,6 +1719,7 @@ impl State {
             WM_SETFOCUS | WM_KILLFOCUS => {
                 let focused = msg == WM_SETFOCUS;
                 self.window_focused = focused;
+                self.push(Event::WindowFocus(focused));
                 self.sync_csd();
                 log::event("window.focus", &format!("focused={focused}"), "ok");
                 if let Some(events) = self.adapter.as_mut().and_then(|a| a.update_window_focus_state(focused)) {
@@ -1665,6 +1731,7 @@ impl State {
             }
             WM_MOUSEMOVE => {
                 let (x, y) = (lo(lp.0) as f32, hi(lp.0) as f32);
+                self.push_raw(Event::RawPointer { x, y, kind: RawPointer::Move, mods: mods_now() });
                 if !self.tracking_leave {
                     let mut t =
                         TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
@@ -1782,6 +1849,7 @@ impl State {
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
+                self.push_raw(Event::RawPointer { x: 0.0, y: 0.0, kind: RawPointer::Leave, mods: Mods::NONE });
                 let bar = self.rt.cx.bar_hover.take().is_some();
                 if bar {
                     log::event("scrollbar.hover", "leave", "on=false");
@@ -1814,6 +1882,28 @@ impl State {
                     PointerShape::Text => IDC_IBEAM,
                     PointerShape::Pointer => IDC_HAND,
                     PointerShape::Default => IDC_ARROW,
+                    PointerShape::Surface(c) => {
+                        use crate::surface::Cursor as C;
+                        match c {
+                            C::Hidden => {
+                                unsafe { SetCursor(None) };
+                                return Some(LRESULT(1));
+                            }
+                            C::Pointer | C::Grab => IDC_HAND,
+                            C::Text | C::VerticalText => IDC_IBEAM,
+                            C::Crosshair | C::Cell => IDC_CROSS,
+                            C::Move | C::Grabbing | C::AllScroll => IDC_SIZEALL,
+                            C::NotAllowed | C::NoDrop => IDC_NO,
+                            C::Wait => IDC_WAIT,
+                            C::Progress => IDC_APPSTARTING,
+                            C::Help => IDC_HELP,
+                            C::EwResize | C::ColResize => IDC_SIZEWE,
+                            C::NsResize | C::RowResize => IDC_SIZENS,
+                            C::NeswResize => IDC_SIZENESW,
+                            C::NwseResize => IDC_SIZENWSE,
+                            _ => IDC_ARROW,
+                        }
+                    }
                 };
                 if let Ok(c) = unsafe { LoadCursorW(None, cursor) } {
                     unsafe { SetCursor(Some(c)) };
@@ -1835,7 +1925,23 @@ impl State {
                 self.last_press = Some((t, x, y, count));
                 log::event("click", &format!("x={x} y={y} count={count}"), &format!("target={target:?}"));
                 self.push(Event::PointerDown { x, y, shift: mods_now().shift, count });
+                self.raw_button(lp, crate::surface::PointerButton::Left, true, count);
                 Some(LRESULT(0))
+            }
+            // 左以外のボタンは、外の絵の面にだけ渡す。OS の既定の動き（右を離すと WM_CONTEXTMENU、横のボタンは
+            // WM_APPCOMMAND）は残す
+            WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                use crate::surface::PointerButton as B;
+                let down = matches!(msg, WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+                let button = match msg {
+                    WM_RBUTTONDOWN | WM_RBUTTONUP => B::Right,
+                    WM_MBUTTONDOWN | WM_MBUTTONUP => B::Middle,
+                    // 横のボタン: wParam の上の 16 ビットが 1 なら戻る、2 なら進む
+                    _ if hi(wp.0 as isize) == 1 => B::Back,
+                    _ => B::Forward,
+                };
+                self.raw_button(lp, button, down, 1);
+                None
             }
             WM_LBUTTONUP => {
                 let (x, y) = (lo(lp.0) as f32, hi(lp.0) as f32);
@@ -1846,6 +1952,7 @@ impl State {
                 }
                 self.drag_cursor = None;
                 self.push(Event::PointerUp { x, y });
+                self.raw_button(lp, crate::surface::PointerButton::Left, false, 1);
                 Some(LRESULT(0))
             }
             // 右クリック。キーボードから来た物（位置が -1）は、Shift+F10 とアプリケーションキーをキーとして受けたので捨てる
@@ -1896,6 +2003,9 @@ impl State {
                 unsafe {
                     let _ = ScreenToClient(self.hwnd, &mut p);
                 }
+                // 外の絵の面へは Shift で横にする前の量（下へ回すと正）を渡す
+                let notch = -delta / 120.0;
+                self.push_raw(Event::RawPointer { x: p.x as f32, y: p.y as f32, kind: RawPointer::Wheel { dx: 0.0, dy: notch * WHEEL_STEP, notches: Some((0.0, notch)) }, mods: mods_now() });
                 // Shift+ホイールは横（コードの欄など）
                 let shift = mods_now().shift;
                 log::event("wheel", &format!("delta={delta} x={} y={} shift={shift}", p.x, p.y), "ok");
@@ -1914,6 +2024,8 @@ impl State {
                     let _ = ScreenToClient(self.hwnd, &mut p);
                 }
                 log::event("hwheel", &format!("delta={delta} x={} y={}", p.x, p.y), "ok");
+                let notch = delta / 120.0;
+                self.push_raw(Event::RawPointer { x: p.x as f32, y: p.y as f32, kind: RawPointer::Wheel { dx: notch * WHEEL_STEP, dy: 0.0, notches: Some((notch, 0.0)) }, mods: mods_now() });
                 self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: delta / 120.0 * WHEEL_STEP });
                 Some(LRESULT(0))
             }
@@ -1923,6 +2035,9 @@ impl State {
                     log::event("key", &format!("vk=0x{:02X} composing={}", vk.0, self.composing), "ime (ignored)");
                     return Some(LRESULT(0));
                 }
+                // 外の絵の面へは、押したキーをそのまま渡す（打った文字は続く WM_CHAR で足す）
+                let repeat = lp.0 & (1 << 30) != 0;
+                self.push_raw(Event::RawKey { code: scan_code(lp), key: key_of(vk), text: String::new(), down: true, repeat, mods: mods_now() });
                 match key_of(vk) {
                     Some(key) => {
                         let mods = mods_now();
@@ -1935,6 +2050,11 @@ impl State {
                     }
                     None => None,
                 }
+            }
+            WM_KEYUP | WM_SYSKEYUP => {
+                let vk = VIRTUAL_KEY(wp.0 as u16);
+                self.push_raw(Event::RawKey { code: scan_code(lp), key: key_of(vk), text: String::new(), down: false, repeat: false, mods: mods_now() });
+                None
             }
             // Alt と文字はアプリのショートカットとして WM_SYSKEYDOWN で受けた。メニューが無いので OS が鳴らす
             // 警告音を止める（Alt+Space の窓のメニューは残す）
@@ -1967,6 +2087,10 @@ impl State {
                 // 制御文字（Backspace・Enter・Tab・Ctrl+文字）は WM_KEYDOWN で受ける
                 if let Some(c) = String::from_utf16_lossy(&units).chars().next().filter(|c| !c.is_control()) {
                     log::event("char", &format!("u=0x{unit:04X}"), "insert");
+                    // 外の絵の面へ渡した、直前の押したキーに打った文字を付ける
+                    if let Some(Event::RawKey { down: true, text, .. }) = self.events.iter_mut().rev().find(|e| matches!(e, Event::RawKey { .. })) {
+                        text.push(c);
+                    }
                     self.push(Event::Char(c));
                 }
                 Some(LRESULT(0))

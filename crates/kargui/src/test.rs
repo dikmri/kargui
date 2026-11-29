@@ -50,6 +50,36 @@ use crate::text::Text;
 use crate::ui::context::MemoryClipboard;
 use crate::ui::{Ui, a11y};
 
+/// 窓と同じく、ふつうの入力に外の絵の面（Ui::surface）へそのまま渡す入力を添える（窓の処理と同じ順: ふつうの入力の後）
+fn with_raw(events: Vec<Event>) -> Vec<Event> {
+    use crate::input::RawPointer as R;
+    use crate::surface::PointerButton as B;
+    let mut out = Vec::with_capacity(events.len() * 2);
+    for e in events {
+        let raw: Vec<Event> = match &e {
+            Event::PointerDown { x, y, shift, count } => {
+                vec![Event::RawPointer { x: *x, y: *y, kind: R::Button { button: B::Left, down: true, count: *count }, mods: Mods { shift: *shift, ..Mods::NONE } }]
+            }
+            Event::PointerUp { x, y } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Button { button: B::Left, down: false, count: 1 }, mods: Mods::NONE }],
+            Event::PointerMove { x, y } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Move, mods: Mods::NONE }],
+            Event::Wheel { x, y, dy } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: 0.0, dy: *dy, notches: None }, mods: Mods::NONE }],
+            Event::HWheel { x, y, dx } => vec![Event::RawPointer { x: *x, y: *y, kind: R::Wheel { dx: *dx, dy: 0.0, notches: None }, mods: Mods::NONE }],
+            Event::Key { key, mods } => vec![
+                Event::RawKey { code: 0, key: Some(*key), text: String::new(), down: true, repeat: false, mods: *mods },
+                Event::RawKey { code: 0, key: Some(*key), text: String::new(), down: false, repeat: false, mods: *mods },
+            ],
+            Event::Char(c) => vec![
+                Event::RawKey { code: 0, key: None, text: c.to_string(), down: true, repeat: false, mods: Mods::NONE },
+                Event::RawKey { code: 0, key: None, text: String::new(), down: false, repeat: false, mods: Mods::NONE },
+            ],
+            _ => Vec::new(),
+        };
+        out.push(e);
+        out.extend(raw);
+    }
+    out
+}
+
 /// Runs an [`App`] without a window. See the [module documentation](self).
 ///
 /// ```
@@ -309,6 +339,7 @@ impl<A: App> Harness<A> {
     }
 
     fn send(&mut self, events: Vec<Event>) -> &mut Self {
+        let events = with_raw(events);
         match self.current.clone() {
             None => {
                 let out = self.rt.frame(&mut self.app, events);
@@ -854,9 +885,16 @@ impl<A: App> Harness<A> {
         let rt = self.cur();
         let named: Vec<usize> = (0..rt.tree.info.len()).filter(|&i| a11y::name_of(&rt.tree, i).as_deref() == Some(name)).collect();
         let usable = |i: usize| rt.tree.info[i].kind.interactive() && !rt.tree.info[i].disabled;
+        // 押すのは見えている所の真ん中（スクロールする入れ物の端で切れた部品は、見えている所だけが当たる）。
+        // 見えていない部品は、置いた場所の真ん中
+        let middle = |i: usize| {
+            let id = rt.tree.info[i].id;
+            let r = rt.cx.prev.hits.iter().rev().find(|h| h.id == id).map_or(rt.tree.layout[i].rect, |h| h.rect);
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
         let on_top = |i: usize| {
-            let r = rt.tree.layout[i].rect;
-            rt.cx.hit(r.x + r.w / 2.0, r.y + r.h / 2.0).is_some_and(|h| h.id == rt.tree.info[i].id)
+            let (x, y) = middle(i);
+            rt.cx.hit(x, y).is_some_and(|h| h.id == rt.tree.info[i].id)
         };
         // メニューやダイアログが開いている間は、利用者はその中を押す（外を押すと閉じる）
         let top_layer = rt.tree.overlays.iter().rev().find(|o| o.kind != crate::ui::OverlayKind::Tooltip).map(|o| o.idx);
@@ -869,8 +907,7 @@ impl<A: App> Harness<A> {
             .or(named.iter().copied().find(|&i| rt.tree.info[i].kind.interactive()))
             .or(named.first().copied())
             .unwrap_or_else(|| panic!("no widget named {name:?}; on screen: {:?}", self.names()));
-        let r = rt.tree.layout[i].rect;
-        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        middle(i)
     }
 
     /// Clicks at a point (physical pixels from the window's top left), for widgets that share a
@@ -1541,7 +1578,77 @@ impl<A: App> Harness<A> {
     /// ```
     pub fn right_click(&mut self, name: &str) -> &mut Self {
         let (x, y) = self.center(name);
-        self.send(vec![Event::ContextMenu { x, y }])
+        let right = |down| Event::RawPointer { x, y, kind: crate::input::RawPointer::Button { button: crate::surface::PointerButton::Right, down, count: 1 }, mods: Mods::NONE };
+        self.send(vec![right(true), right(false), Event::ContextMenu { x, y }])
+    }
+
+    /// Moves the pointer to (x, y) (physical pixels in the window) without pressing anything. A
+    /// [`Surface`](crate::Surface) there gets [`SurfaceEvent::PointerMove`](crate::SurfaceEvent::PointerMove).
+    ///
+    /// ```
+    /// # use kargui::{App, Surface, SurfaceEvent, Ui};
+    /// # use kargui::test::Harness;
+    /// struct Player {
+    ///     screen: Surface,
+    ///     moves: usize,
+    /// }
+    ///
+    /// impl App for Player {
+    ///     fn view(&mut self, ui: &mut Ui) {
+    ///         let view = ui.surface(&self.screen).label("Video");
+    ///         self.moves += view.events().iter().filter(|e| matches!(e, SurfaceEvent::PointerMove { .. })).count();
+    ///     }
+    /// }
+    ///
+    /// let mut h = Harness::new(Player { screen: Surface::new(), moves: 0 });
+    /// let r = h.find("Video").unwrap();
+    /// h.move_to(r.x + 10.0, r.y + 10.0);
+    /// assert_eq!(h.app().moves, 1);
+    /// ```
+    pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
+        let rt = self.cur_mut();
+        let id = rt.hover_at(x, y);
+        rt.cx.set_hover(id);
+        self.send(vec![Event::RawPointer { x, y, kind: crate::input::RawPointer::Move, mods: Mods::NONE }])
+    }
+
+    /// Presses and releases `button` in the middle of the widget with this name. The left button
+    /// is [`Harness::click`]; the others reach only a [`Surface`](crate::Surface) (the right button
+    /// also opens the widget's context menu, as [`Harness::right_click`]).
+    ///
+    /// ```
+    /// # use kargui::{App, PointerButton, Surface, SurfaceEvent, Ui};
+    /// # use kargui::test::Harness;
+    /// struct Page {
+    ///     screen: Surface,
+    ///     middle: bool,
+    /// }
+    ///
+    /// impl App for Page {
+    ///     fn view(&mut self, ui: &mut Ui) {
+    ///         for e in ui.surface(&self.screen).label("Page").events() {
+    ///             if let SurfaceEvent::PointerUp { button: PointerButton::Middle, .. } = e {
+    ///                 self.middle = true;
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let mut h = Harness::new(Page { screen: Surface::new(), middle: false });
+    /// h.click_button("Page", PointerButton::Middle);
+    /// assert!(h.app().middle);
+    /// ```
+    pub fn click_button(&mut self, name: &str, button: crate::surface::PointerButton) -> &mut Self {
+        use crate::surface::PointerButton as B;
+        match button {
+            B::Left => self.click(name),
+            B::Right => self.right_click(name),
+            _ => {
+                let (x, y) = self.center(name);
+                let raw = |down| Event::RawPointer { x, y, kind: crate::input::RawPointer::Button { button, down, count: 1 }, mods: Mods::NONE };
+                self.send(vec![raw(true), raw(false)])
+            }
+        }
     }
 
     /// Types text into the focused field, as if typed without an input method.
@@ -2213,6 +2320,98 @@ mod tests {
         h.rt.cx.bar_hover = None;
         h.frame();
         step(&mut h, "棒から離れる");
+    }
+
+    #[test]
+    fn click_presses_the_visible_part_of_a_widget_half_hidden_by_a_scroll_area() {
+        // Linux で examples/settings の試験が落ちた: スクロールする入れ物の下の端で、トグルが半分だけ見えていた。
+        // 試験台は部品全体の真ん中（見えない所との境目）を押していて、何にも当たらなかった。
+        // 利用者が押せるのは見えている所なので、見えている所の真ん中を押す
+        #[derive(Default)]
+        struct Page {
+            on: bool,
+        }
+        impl App for Page {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.scroll(|ui| {
+                    ui.space(70.0);
+                    ui.toggle(&mut self.on, "Half hidden");
+                    ui.space(200.0);
+                })
+                .height(Size::Fixed(80.0));
+            }
+        }
+        let mut h = Harness::new(Page::default());
+        let r = h.find("Half hidden").unwrap();
+        let list = h.rt.cx.prev.lists[0].rect;
+        assert!(r.y < list.bottom() && r.bottom() > list.bottom(), "the toggle should cross the bottom edge: {r:?} {list:?}");
+        h.click("Half hidden");
+        assert!(h.app().on);
+    }
+
+    #[test]
+    fn punctuation_keys_reach_shortcuts_and_type_once_in_a_text_field() {
+        // ブラウザー（Search の Linux 版）の拡大・縮小（Ctrl++・Ctrl+-）と設定（Ctrl+,）に要る
+        #[derive(Default)]
+        struct Zoom {
+            text: String,
+            zoom: i32,
+            settings: bool,
+        }
+        impl App for Zoom {
+            fn view(&mut self, ui: &mut Ui) {
+                if ui.shortcut(Key::Plus, Mods::CTRL) {
+                    self.zoom += 1;
+                }
+                if ui.shortcut(Key::Minus, Mods::CTRL) {
+                    self.zoom -= 1;
+                }
+                if ui.shortcut(Key::Comma, Mods::CTRL) {
+                    self.settings = true;
+                }
+                ui.text_input(&mut self.text).label("Field");
+            }
+        }
+        let mut h = Harness::new(Zoom::default());
+        h.press_with(Key::Plus, Mods::CTRL).press_with(Key::Plus, Mods::CTRL).press_with(Key::Minus, Mods::CTRL).press_with(Key::Comma, Mods::CTRL);
+        assert_eq!((h.app().zoom, h.app().settings), (1, true));
+        // 入力欄に焦点があっても、Ctrl との組み合わせはアプリへ。記号は文字として 1 つだけ入る（窓は Key と Char を送る）
+        h.click("Field");
+        h.send(vec![Event::Key { key: Key::Minus, mods: Mods::NONE }, Event::Char('-'), Event::Key { key: Key::Period, mods: Mods::NONE }, Event::Char('.')]);
+        h.press_with(Key::Plus, Mods::CTRL);
+        assert_eq!(h.app().text, "-.");
+        assert_eq!(h.app().zoom, 2);
+    }
+
+    #[test]
+    fn a_text_field_can_select_its_text_so_that_typing_replaces_it() {
+        // ブラウザー（Search の Linux 版）のアドレスの欄: Ctrl+L で今のアドレスを全部選んで開き、打つと置き換わる
+        struct Address {
+            url: String,
+            open: bool,
+        }
+        impl App for Address {
+            fn view(&mut self, ui: &mut Ui) {
+                if ui.shortcut(Key::L, Mods::CTRL) {
+                    self.open = true;
+                }
+                let mut field = ui.text_input(&mut self.url).label("Address");
+                if std::mem::take(&mut self.open) {
+                    let all = 0..self.url.len();
+                    field = field.select(all).focus();
+                }
+                let _ = field;
+            }
+        }
+        let mut h = Harness::new(Address { url: "https://example.com/".into(), open: false });
+        h.press_with(Key::L, Mods::CTRL).type_text("kargui.dev");
+        assert_eq!(h.app().url, "kargui.dev");
+        // 範囲が空ならキャレットを動かすだけ（文字の途中の位置は前の文字の境目に寄せる）
+        h.app_mut().url = "あいう".into();
+        h.frame();
+        h.press_with(Key::L, Mods::CTRL);
+        h.press(Key::Right).type_text("x");
+        assert_eq!(h.app().url, "あいうx");
     }
 
     #[test]
@@ -7988,5 +8187,221 @@ second line".into() })
         });
         assert!(underline, "{link:?}");
     }
-}
 
+    // ---- 外の絵の面（Ui::surface） ----
+
+    /// 外の絵の面を左に、メニューを開くボタンを右に置き、面に届いた入力を全部覚える
+    struct Player {
+        screen: crate::Surface,
+        events: Vec<crate::SurfaceEvent>,
+        cursor: crate::Cursor,
+        ime: Option<Rect>,
+        ctrl_t: usize,
+        menu: bool,
+        size: Option<(u32, u32)>,
+    }
+
+    impl Player {
+        fn new() -> Self {
+            Player { screen: crate::Surface::new(), events: Vec::new(), cursor: crate::Cursor::Default, ime: None, ctrl_t: 0, menu: false, size: None }
+        }
+    }
+
+    impl App for Player {
+        fn view(&mut self, ui: &mut Ui) {
+            if ui.shortcut(Key::T, Mods::CTRL) {
+                self.ctrl_t += 1;
+            }
+            ui.row(|ui| {
+                let view = ui.surface(&self.screen).cursor(self.cursor).ime(self.ime).label("Screen");
+                self.events.extend_from_slice(view.events());
+                self.size = view.pixel_size();
+                ui.column(|ui| {
+                    let more = ui.button("More");
+                    let anchor = more.id();
+                    if more.clicked() {
+                        self.menu = !self.menu;
+                    }
+                    ui.popup(&mut self.menu, anchor, |ui| {
+                        ui.button("Inside");
+                    });
+                })
+                .width(Size::Fixed(120.0));
+            })
+            .height(Size::Fill(1.0));
+        }
+    }
+
+    fn rgb_of(c: crate::Color) -> u32 {
+        ((c[0] * 255.0).round() as u32) << 16 | ((c[1] * 255.0).round() as u32) << 8 | (c[2] * 255.0).round() as u32
+    }
+
+    #[test]
+    fn a_surface_draws_its_pixels_one_to_one_and_redraws_only_what_changed() {
+        let mut h = Harness::with_size(Player::new(), 400.0, 300.0, 1.5);
+        // 大きさは描いた後で分かる
+        assert_eq!(h.app().size, None);
+        h.frame();
+        let (pw, ph) = h.app().size.unwrap();
+        assert!(pw > 300 && ph > 300, "{pw}x{ph}");
+        // 縦じまの絵を書く
+        let stripes: Vec<u32> = (0..pw * ph).map(|i| if (i % pw) % 8 < 4 { 0xff20_4060 } else { 0xffe0_c0a0 }).collect();
+        h.app().screen.set(pw, ph, &stripes);
+        h.frame();
+        let (w, hh) = (h.rt.cx.width as i32, h.rt.cx.height as i32);
+        let mut px = vec![0u32; (w * hh) as usize];
+        let mut summary = crate::damage::Summary::default();
+        let mut step = |h: &mut Harness<Player>, what: &str| -> Vec<IRect> {
+            let out = crate::cpu_frame::draw(&mut px, w, hh, &h.rt.draw, &h.rt.cx.text.atlas, h.rt.cx.theme.background, &summary, false);
+            summary = out.summary;
+            let full = h.render();
+            let diff = px.iter().zip(&full.pixels).filter(|(a, b)| a != b).count();
+            assert_eq!(diff, 0, "{what}: {diff} 画素が違う（{}）", out.mode);
+            out.present
+        };
+        step(&mut h, "最初");
+        // 面の左上の画素がそのまま窓に出る（等倍）
+        let r = h.find("Screen").unwrap();
+        let img = h.render();
+        assert_eq!(img.rgb(r.x as u32, r.y as u32), 0x204060);
+        assert_eq!(img.rgb(r.x as u32 + 4, r.y as u32), 0xe0c0a0);
+        // 小さな所だけを書き換えると、描き直すのはそこに重なるタイルだけ
+        h.app().screen.update(pw, ph, &[IRect::new(10, 10, 6, 6)], |p| {
+            for y in 10..16 {
+                p[(y * pw + 10) as usize..(y * pw + 16) as usize].fill(0xffff_0000);
+            }
+        });
+        h.frame();
+        let present = step(&mut h, "小さく書き換え");
+        let area: i32 = present.iter().map(|r| r.w * r.h).sum();
+        assert!(area <= 4 * 64 * 64, "描き直しが広すぎる: {present:?}");
+        assert_eq!(h.render().rgb(r.x as u32 + 12, r.y as u32 + 12), 0xff0000);
+        // 書き換えていない時は描き直さない
+        h.frame();
+        let present = step(&mut h, "そのまま");
+        assert!(present.is_empty(), "{present:?}");
+        // 大きさが変わったら描き直す（面の無い所は背景）
+        h.app().screen.set(10, 10, &[0xff00_ff00; 100]);
+        h.frame();
+        step(&mut h, "小さくした");
+        let bg = rgb_of(h.rt.cx.theme.background);
+        assert_eq!(h.render().rgb(r.x as u32 + 20, r.y as u32 + 20), bg);
+        assert_eq!(h.render().rgb(r.x as u32 + 2, r.y as u32 + 2), 0x00ff00);
+    }
+
+    #[test]
+    fn a_surface_gets_every_button_the_wheel_and_moves_in_its_own_logical_pixels() {
+        use crate::{PointerButton, SurfaceEvent as S};
+        let mut h = Harness::with_size(Player::new(), 400.0, 300.0, 2.0);
+        let r = h.find("Screen").unwrap();
+        let (x, y) = (r.x + 40.0, r.y + 60.0);
+        h.move_to(x, y);
+        h.send(vec![Event::Wheel { x, y, dy: 30.0 }]);
+        h.click_button("Screen", PointerButton::Middle);
+        h.click_button("Screen", PointerButton::Back);
+        let ev = std::mem::take(&mut h.app_mut().events);
+        assert_eq!(ev[0], S::PointerMove { x: 20.0, y: 30.0, mods: Mods::NONE });
+        assert_eq!(ev[1], S::Wheel { x: 20.0, y: 30.0, dx: 0.0, dy: 15.0, notches: None, mods: Mods::NONE });
+        assert!(matches!(ev[2], S::PointerDown { button: PointerButton::Middle, count: 1, .. }), "{ev:?}");
+        assert!(matches!(ev[3], S::PointerUp { button: PointerButton::Middle, .. }), "{ev:?}");
+        assert!(matches!(ev[4], S::PointerDown { button: PointerButton::Back, .. }), "{ev:?}");
+        // ボタンを押したまま面の外へ出ても、離すまでは面へ届く（外の座標で）。離したら PointerLeave
+        let b = h.find("More").unwrap();
+        h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }]);
+        h.send(vec![Event::PointerMove { x: b.x + 5.0, y: b.y + 5.0 }]);
+        h.send(vec![Event::PointerUp { x: b.x + 5.0, y: b.y + 5.0 }]);
+        let ev = std::mem::take(&mut h.app_mut().events);
+        let moved = ev.iter().find_map(|e| if let S::PointerMove { x, .. } = e { Some(*x) } else { None }).unwrap();
+        assert!(moved * 2.0 > r.w, "{ev:?}");
+        assert!(matches!(ev.last(), Some(S::PointerLeave)), "{ev:?}");
+        // 右のボタンも届く
+        h.click_button("Screen", PointerButton::Right);
+        let ev = std::mem::take(&mut h.app_mut().events);
+        assert!(ev.iter().any(|e| matches!(e, S::PointerDown { button: PointerButton::Right, .. })), "{ev:?}");
+    }
+
+    #[test]
+    fn a_focused_surface_gets_keys_down_and_up_keeps_tab_and_shortcuts_still_work() {
+        use crate::SurfaceEvent as S;
+        let mut h = Harness::new(Player::new());
+        h.click("Screen");
+        assert!(h.app().events.contains(&S::FocusIn), "{:?}", h.app().events);
+        h.app_mut().events.clear();
+        h.type_text("a").press(Key::Tab).press_with(Key::T, Mods::CTRL);
+        let ev = std::mem::take(&mut h.app_mut().events);
+        assert!(ev.iter().any(|e| matches!(e, S::KeyDown { text, .. } if text == "a")), "{ev:?}");
+        assert!(ev.iter().any(|e| matches!(e, S::KeyUp { key: Some(Key::Tab), .. })), "{ev:?}");
+        assert!(ev.iter().any(|e| matches!(e, S::KeyDown { key: Some(Key::T), mods: Mods { ctrl: true, .. }, .. })), "{ev:?}");
+        // Tab は面に残る。ショートカットはアプリにも届く
+        assert!(!ev.contains(&S::FocusOut), "{ev:?}");
+        assert_eq!(h.app().ctrl_t, 1);
+        // Esc の直後の Tab で面から出る
+        h.press(Key::Escape).press(Key::Tab);
+        assert!(h.app().events.contains(&S::FocusOut), "{:?}", h.app().events);
+        h.app_mut().events.clear();
+        h.press(Key::Space);
+        assert!(h.app().events.is_empty(), "焦点の無い面にキーが届いた: {:?}", h.app().events);
+    }
+
+    #[test]
+    fn a_surface_loses_and_gets_back_the_focus_with_the_window() {
+        use crate::SurfaceEvent as S;
+        let mut h = Harness::new(Player::new());
+        h.click("Screen");
+        h.app_mut().events.clear();
+        h.send(vec![Event::WindowFocus(false)]);
+        h.send(vec![Event::WindowFocus(true)]);
+        assert_eq!(h.app().events, vec![S::FocusOut, S::FocusIn]);
+    }
+
+    #[test]
+    fn a_surface_with_ime_gets_the_composition_and_puts_the_caret_for_the_input_method() {
+        use crate::SurfaceEvent as S;
+        let mut h = Harness::with_size(Player::new(), 400.0, 300.0, 2.0);
+        h.app_mut().ime = Some(Rect::new(10.0, 20.0, 1.0, 16.0));
+        h.click("Screen");
+        let r = h.find("Screen").unwrap();
+        assert_eq!(h.rt.cx.ime_target(), h.rt.cx.focus);
+        assert_eq!(h.rt.cx.caret, Some(Rect::new(r.x + 20.0, r.y + 40.0, 2.0, 32.0)));
+        h.app_mut().events.clear();
+        h.send(vec![Event::ImePreedit("にほん".into()), Event::ImeClauses { bounds: vec![0, 3], target: None, cursor: Some(2) }]);
+        h.ime_commit("日本");
+        let ev = std::mem::take(&mut h.app_mut().events);
+        assert_eq!(ev[0], S::ImePreedit { text: "にほん".into(), cursor: Some(6) });
+        assert!(ev.contains(&S::ImeCommit { text: "日本".into() }), "{ev:?}");
+        // IME を使わない面には変換が届かない
+        h.app_mut().ime = None;
+        h.frame();
+        assert_eq!(h.rt.cx.ime_target(), None);
+        h.ime_commit("x");
+        assert!(!h.app().events.iter().any(|e| matches!(e, S::ImeCommit { .. })));
+    }
+
+    #[test]
+    fn a_popup_over_a_surface_takes_the_click_that_closes_it() {
+        use crate::SurfaceEvent as S;
+        let mut h = Harness::new(Player::new());
+        h.click("More");
+        assert!(h.app().menu);
+        h.app_mut().events.clear();
+        h.click("Screen");
+        assert!(!h.app().menu);
+        assert!(!h.app().events.iter().any(|e| matches!(e, S::PointerDown { .. })), "{:?}", h.app().events);
+        // 閉じた後は届く
+        h.click("Screen");
+        assert!(h.app().events.iter().any(|e| matches!(e, S::PointerDown { .. })), "{:?}", h.app().events);
+    }
+
+    #[test]
+    fn the_pointer_over_a_surface_takes_the_shape_the_app_chose() {
+        use crate::ui::context::PointerShape;
+        let mut h = Harness::new(Player::new());
+        h.app_mut().cursor = crate::Cursor::Text;
+        h.frame();
+        let r = h.find("Screen").unwrap();
+        assert_eq!(h.rt.cx.pointer_shape(r.x + 5.0, r.y + 5.0), PointerShape::Surface(crate::Cursor::Text));
+        h.app_mut().cursor = crate::Cursor::Hidden;
+        h.frame();
+        assert_eq!(h.rt.cx.pointer_shape(r.x + 5.0, r.y + 5.0), PointerShape::Surface(crate::Cursor::Hidden));
+    }
+}

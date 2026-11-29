@@ -31,6 +31,10 @@ impl Quad {
     pub fn image_index(&self) -> Option<usize> {
         (self.extra[1] > 0.0).then(|| self.extra[1] as usize - 1)
     }
+    /// 外の絵の面なら DrawList::surfaces の番号（extra.y が負: -(番号 + 1)）
+    pub fn surface_index(&self) -> Option<usize> {
+        (self.extra[1] < 0.0).then(|| (-self.extra[1]) as usize - 1)
+    }
     pub fn bounds(&self) -> Rect {
         Rect::new(self.rect[0], self.rect[1], self.rect[2], self.rect[3])
     }
@@ -62,6 +66,8 @@ pub(crate) struct DrawList {
     pub layers: Vec<Layer>,
     /// このフレームで描く画像（Quad::image_index が指す）
     pub images: Vec<Image>,
+    /// このフレームで描く外の絵の面（Quad::surface_index が指す）
+    pub surfaces: Vec<crate::surface::Surface>,
     stack: Vec<(IRect, Option<Scroll>)>,
 }
 
@@ -71,6 +77,7 @@ impl DrawList {
         self.quads.clear();
         self.layers.clear();
         self.images.clear();
+        self.surfaces.clear();
         self.stack.clear();
         self.stack.push((window, None));
         self.open();
@@ -156,6 +163,42 @@ impl DrawList {
         let id = image.0.id;
         let extra = [0.0, n, f32::from_bits(id as u32), f32::from_bits((id >> 32) as u32)];
         self.quads.push(Quad { rect: [r.x, r.y, r.w, r.h], color: [1.0; 4], uv: [0.0, 0.0, image.width() as f32, image.height() as f32], extra });
+    }
+
+    /// 外の絵の面を (x, y) から等倍で、r の中に描く（はみ出る所は描かない。面が小さければ残りは描かない）
+    pub fn surface(&mut self, r: Rect, surface: &crate::surface::Surface) {
+        let (w, h) = surface.size();
+        let (w, h) = ((w as f32).min(r.w), (h as f32).min(r.h));
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.surfaces.push(surface.clone());
+        let n = self.surfaces.len() as f32;
+        let id = surface.0.id;
+        let extra = [0.0, -n, f32::from_bits(id as u32), f32::from_bits((id >> 32) as u32)];
+        self.quads.push(Quad { rect: [r.x.round(), r.y.round(), w, h], color: [1.0; 4], uv: [0.0; 4], extra });
+    }
+
+    /// GPU の道のために、外の絵の面を今の画素の写しの画像に置き換えた一覧を作る
+    pub fn surfaces_as_images(&self) -> Option<DrawList> {
+        if self.surfaces.is_empty() {
+            return None;
+        }
+        let mut list = DrawList { quads: self.quads.clone(), layers: self.layers.clone(), images: self.images.clone(), surfaces: Vec::new(), stack: Vec::new() };
+        for q in &mut list.quads {
+            let Some(i) = q.surface_index() else { continue };
+            let snap = self.surfaces[i].lock().snapshot(q.rect[2] as u32, q.rect[3] as u32);
+            match snap {
+                Some(img) => {
+                    list.images.push(img.clone());
+                    let id = img.0.id;
+                    q.extra = [0.0, list.images.len() as f32, f32::from_bits(id as u32), f32::from_bits((id >> 32) as u32)];
+                    q.uv = [0.0, 0.0, q.rect[2], q.rect[3]];
+                }
+                None => q.color = [0.0; 4],
+            }
+        }
+        Some(list)
     }
 
     #[allow(clippy::too_many_arguments)] // 字の位置・大きさ・字形の座標・色を、呼ぶ側でそのまま並べる

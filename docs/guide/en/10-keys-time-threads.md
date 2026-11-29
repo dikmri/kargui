@@ -1,4 +1,4 @@
-<!-- source: ja/10-keys-time-threads.md fnv=90bc91ebf0947e89 -->
+<!-- source: ja/10-keys-time-threads.md fnv=6becaa2676a88d50 -->
 <!-- covers: Ui::shortcut Ui::now Ui::request_frame_after Ui::waker Waker::wake Harness::hover Harness::wait sig=1dc37a39551057c3 -->
 # Keys, time and other threads
 
@@ -20,6 +20,8 @@ if ui.shortcut(Key::S, Mods::CTRL | Mods::SHIFT) {
 }
 # });
 ```
+
+The punctuation keys are `Key::Plus` (the key with "+" on it: "=" on US keyboards, ";" on Japanese ones, and the number pad's +), `Key::Minus`, `Key::Comma`, `Key::Period`, `Key::Slash`, `Key::BracketLeft` and `Key::BracketRight`. Use them as in `ui.shortcut(Key::Plus, Mods::CTRL)` to zoom in or `ui.shortcut(Key::Comma, Mods::CTRL)` to open the settings.
 
 The focused widget gets the keys it uses first. A text field uses letters, digits, Enter, the deleting keys and Ctrl+A/C/V/X/Y/Z; a slider and a selectable list use the arrows. Everything else (Ctrl+S, F5, Escape when there is nothing to close, ...) reaches the app. Inside `ui.enabled(false, ..)` it is always false.
 

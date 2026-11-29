@@ -51,7 +51,7 @@ use crate::cpu_frame;
 use crate::damage::Summary;
 use crate::geom::Color;
 use crate::ime;
-use crate::input::{A11yAction, Event, Mods};
+use crate::input::{A11yAction, Event, Mods, RawPointer};
 use crate::log;
 use crate::ui::context::PointerShape;
 use crate::runtime::Runtime;
@@ -63,6 +63,11 @@ use crate::linux::{A11ySink, DOUBLE_CLICK_DIST, DOUBLE_CLICK_MS, Keyboard, Porta
 /// マウスのボタン（linux/input-event-codes.h）
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+const BTN_SIDE: u32 = 0x113;
+const BTN_EXTRA: u32 = 0x114;
+const BTN_FORWARD: u32 = 0x115;
+const BTN_BACK: u32 = 0x116;
 /// kargui が題の帯を描く窓で、大きさを変えられる窓の縁の幅と、角とみなす長さ（論理ピクセル）。窓の外に
 /// 影の余白を持たないので、縁は窓の内側に取る（部品・スクロールの棒の上は除く）
 const RESIZE_BORDER: f32 = 6.0;
@@ -95,6 +100,53 @@ fn resize_edge(x: f32, y: f32, w: f32, h: f32, border: f32, corner: f32) -> Opti
 }
 
 /// 大きさを変える向きのポインターの形
+/// 外の絵の面のポインターの形（Cursor::Hidden は None: 形を出さない）
+fn cursor_shape(c: crate::surface::Cursor) -> Option<Shape> {
+    use crate::surface::Cursor as C;
+    Some(match c {
+        C::Default => Shape::Default,
+        C::Pointer => Shape::Pointer,
+        C::Text => Shape::Text,
+        C::VerticalText => Shape::VerticalText,
+        C::Crosshair => Shape::Crosshair,
+        C::Move => Shape::Move,
+        C::Grab => Shape::Grab,
+        C::Grabbing => Shape::Grabbing,
+        C::NotAllowed => Shape::NotAllowed,
+        C::Wait => Shape::Wait,
+        C::Progress => Shape::Progress,
+        C::Help => Shape::Help,
+        C::ContextMenu => Shape::ContextMenu,
+        C::Cell => Shape::Cell,
+        C::Alias => Shape::Alias,
+        C::Copy => Shape::Copy,
+        C::NoDrop => Shape::NoDrop,
+        C::AllScroll => Shape::AllScroll,
+        C::EwResize => Shape::EwResize,
+        C::NsResize => Shape::NsResize,
+        C::NeswResize => Shape::NeswResize,
+        C::NwseResize => Shape::NwseResize,
+        C::ColResize => Shape::ColResize,
+        C::RowResize => Shape::RowResize,
+        C::ZoomIn => Shape::ZoomIn,
+        C::ZoomOut => Shape::ZoomOut,
+        C::Hidden => return None,
+    })
+}
+
+/// evdev のボタンの番号を、外の絵の面に渡すボタンにする
+fn pointer_button(button: u32) -> Option<crate::surface::PointerButton> {
+    use crate::surface::PointerButton as B;
+    Some(match button {
+        BTN_LEFT => B::Left,
+        BTN_RIGHT => B::Right,
+        BTN_MIDDLE => B::Middle,
+        BTN_SIDE | BTN_BACK => B::Back,
+        BTN_EXTRA | BTN_FORWARD => B::Forward,
+        _ => return None,
+    })
+}
+
 fn resize_shape(edge: xdg_toplevel::ResizeEdge) -> Shape {
     use xdg_toplevel::ResizeEdge as E;
     match edge {
@@ -440,6 +492,13 @@ impl Win {
         self.why = "input";
     }
 
+    /// 外の絵の面へそのまま渡す入力。面を描いていない窓では送らない（ポインターを動かすたびに描かないため）
+    fn push_raw(&mut self, e: Event) {
+        if !self.rt.cx.prev.surfaces.is_empty() {
+            self.push(e);
+        }
+    }
+
     /// 読み上げソフトから届いた操作を、kargui の入力に直す（Windows の platform.rs と同じ対応）
     fn apply_a11y_actions(&mut self) {
         let requests: Vec<ActionRequest> = self.a11y_actions.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
@@ -576,6 +635,8 @@ struct State {
     /// 最後にマウスのボタンを押した時の番号（窓を動かす・窓のメニューを頼む時に渡す）
     press_serial: u32,
     shape: Option<Shape>,
+    /// 外の絵の面がポインターを消している（Cursor::Hidden）
+    cursor_hidden: bool,
     /// 前に押した時（ms, x, y, 何回目か）
     last_press: Option<(u32, f32, f32, u8)>,
     /// ホイール・タッチパッドの 1 まとまり（wl_pointer.frame まで）の源と量。まとまりの中の順番は決まっていないので、
@@ -1012,9 +1073,10 @@ impl State {
     }
 
     fn set_shape(&mut self, shape: Shape) {
-        if self.shape == Some(shape) {
+        if self.shape == Some(shape) && !self.cursor_hidden {
             return;
         }
+        self.cursor_hidden = false;
         if let Some(c) = &self.cursor {
             c.set_shape(self.pointer_serial, shape);
             self.shape = Some(shape);
@@ -1038,6 +1100,20 @@ impl State {
             PointerShape::Text => Shape::Text,
             PointerShape::Pointer => Shape::Pointer,
             PointerShape::Default => Shape::Default,
+            PointerShape::Surface(c) => match cursor_shape(c) {
+                Some(s) => s,
+                None => {
+                    // ポインターを消す（面の上の動画など）
+                    if !self.cursor_hidden
+                        && let Some(p) = &self.pointer
+                    {
+                        p.set_cursor(self.pointer_serial, None, 0, 0);
+                        self.cursor_hidden = true;
+                        log::event("cursor.shape", &format!("x={} y={}", self.px, self.py), "hidden");
+                    }
+                    return;
+                }
+            },
         };
         self.set_shape(shape);
     }
@@ -1047,7 +1123,9 @@ impl State {
         self.py = y;
         let Some(i) = self.pointer_index() else { return };
         let left_down = self.left_down;
+        let mods = self.mods();
         let w = &mut self.windows[i];
+        w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Move, mods });
         let cx = &w.rt.cx;
         let inner_drag = cx.dnd.as_ref().is_some_and(|d| !d.external);
         if cx.drag.is_some() || cx.pressed.is_some() || cx.press_source.is_some() || cx.title_press.is_some() || inner_drag {
@@ -1083,6 +1161,15 @@ impl State {
         self.update_shape();
     }
 
+    /// キーを離した。外の絵の面にだけ渡す
+    fn key_up(&mut self, code: u32) {
+        let Some(kb) = self.xkb.as_ref() else { return };
+        let mods = kb.mods();
+        let key = key_for(kb.base_sym(code), kb.sym(code));
+        let Some(w) = self.keyboard_win.and_then(|id| self.windows.iter_mut().find(|w| w.id == id)) else { return };
+        w.push_raw(Event::RawKey { code: code - 8, key, text: String::new(), down: false, repeat: false, mods });
+    }
+
     fn key_down(&mut self, code: u32, repeat: bool) {
         let Some(kb) = self.xkb.as_ref() else { return };
         let mods = kb.mods();
@@ -1090,6 +1177,9 @@ impl State {
         // 文字は Ctrl と Alt の無い時だけ（Windows の WM_CHAR と同じく、ショートカットはキーとして受ける）
         let text = if mods.ctrl || mods.alt { String::new() } else { kb.utf8(code) };
         let Some(w) = self.keyboard_win.and_then(|id| self.windows.iter_mut().find(|w| w.id == id)) else { return };
+        // 外の絵の面へは、押したキーをそのまま渡す（evdev の番号は xkb の番号 - 8）
+        let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+        w.push_raw(Event::RawKey { code: code - 8, key, text: typed, down: true, repeat, mods });
         if let Some(key) = key {
             if !repeat {
                 log::event("key", &format!("key={key:?} mods={mods:?}"), "sent");
@@ -1220,6 +1310,15 @@ impl State {
             w.toplevel.set_title(t.clone());
             log::event("window.title", &t, "set_title");
             w.title = t;
+        }
+        // 全画面（Ui::set_fullscreen）
+        if let Some(on) = w.rt.cx.fullscreen_request.take() {
+            if on {
+                w.toplevel.set_fullscreen(None);
+            } else {
+                w.toplevel.unset_fullscreen();
+            }
+            log::event("window.fullscreen", &format!("on={on}{}", w.tag()), "requested");
         }
         let requested = is_main.then(|| w.rt.cx.windows.clone());
         let tray = is_main.then(|| w.rt.cx.tray.clone());
@@ -1378,6 +1477,7 @@ pub(crate) fn run(options: Options, app: Box<dyn App>) -> Result<(), crate::Erro
         pointer_serial: 0,
         press_serial: 0,
         shape: None,
+        cursor_hidden: false,
         last_press: None,
         axis_source: None,
         axis_value: 0.0,
@@ -1572,6 +1672,12 @@ impl Dispatch<xdg_toplevel::XdgToplevel, WinId> for State {
                     log::event("window.configure", &format!("suggested={width}x{height}{}", w.tag()), "ignored (floating, first configure: use the requested size)");
                 }
                 let activated = has(S::Activated);
+                // 利用者が合成の操作で全画面を出入りした時も Ui::is_fullscreen を合わせる
+                let full = has(S::Fullscreen);
+                if w.rt.cx.fullscreen != full && w.rt.cx.fullscreen_request.is_none() {
+                    w.rt.cx.fullscreen = full;
+                    w.need_frame = true;
+                }
                 if activated != w.focused {
                     w.focused = activated;
                     log::event("window.focus", &format!("focused={activated}{}", w.tag()), "ok");
@@ -1674,10 +1780,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 st.update_shape();
             }
             wl_pointer::Event::Leave { surface, .. } => {
+                let (px, py) = (st.px, st.py);
                 if let Some(w) = st.win_of(&surface).and_then(|id| st.win(id)) {
                     let had = w.rt.cx.hover.is_some();
                     let bar = w.rt.cx.bar_hover.take().is_some();
                     log::event("pointer.leave", &w.tag(), &format!("had_hover={had}"));
+                    w.push_raw(Event::RawPointer { x: px, y: py, kind: RawPointer::Leave, mods: Mods::NONE });
                     w.rt.cx.set_hover(None);
                     if had || bar {
                         w.need_frame = true;
@@ -1744,6 +1852,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     }
                     _ => {}
                 }
+                // 外の絵の面へは、どのボタンもそのまま渡す（続けて押した数は左のボタンだけ数える）
+                if let Some(b) = pointer_button(button) {
+                    let count = if button == BTN_LEFT && pressed { st.last_press.map_or(1, |p| p.3) } else { 1 };
+                    let mods = st.mods();
+                    st.windows[i].push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button: b, down: pressed, count }, mods });
+                }
             }
             wl_pointer::Event::AxisSource { axis_source: WEnum::Value(source) } => {
                 st.axis_source = Some(source);
@@ -1776,6 +1890,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 }
                 if let Some(i) = st.pointer_index() {
                     let (x, y) = (st.px, st.py);
+                    // 外の絵の面へは Shift で横にする前の量を渡す（横にするかは面の中の物が決める）。合成が送るなめらかな量は
+                    // ホイールでも入っている。無い時は刻みから作る
+                    let raw_dy = if value != 0.0 { value as f32 * s } else { v120 as f32 / 120.0 * WHEEL_STEP };
+                    let raw_dx = if hvalue != 0.0 { hvalue as f32 * s } else { h120 as f32 / 120.0 * WHEEL_STEP };
+                    if raw_dx != 0.0 || raw_dy != 0.0 {
+                        let notches = (v120 != 0 || h120 != 0).then(|| (h120 as f32 / 120.0, v120 as f32 / 120.0));
+                        let mods = st.mods();
+                        st.windows[i].push_raw(Event::RawPointer { x, y, kind: RawPointer::Wheel { dx: raw_dx, dy: raw_dy, notches }, mods });
+                    }
                     if dy != 0.0 {
                         log::event("wheel", &format!("source={source:?} value120={v120} value={value:.2} x={x} y={y}"), &format!("dy={dy:.1}"));
                         st.windows[i].push(Event::Wheel { x, y, dy });
@@ -1802,6 +1925,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 st.clip.borrow_mut().serial = serial;
                 st.keyboard_win = st.win_of(&surface);
                 if let Some(w) = st.keyboard_win.and_then(|id| st.win(id)) {
+                    w.push(Event::WindowFocus(true));
                     w.need_frame = true;
                     log::event("keyboard.enter", &w.tag(), "ok");
                 }
@@ -1811,6 +1935,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     k.stop_repeat("leave");
                 }
                 if let Some(w) = st.win_of(&surface).and_then(|id| st.win(id)) {
+                    w.push(Event::WindowFocus(false));
                     w.need_frame = true;
                     log::event("keyboard.leave", &w.tag(), "ok");
                 }
@@ -1843,10 +1968,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                         k.stop_repeat("other key");
                         k.repeat = k.repeats(code).then(|| (code, Instant::now() + Duration::from_millis(k.delay.max(0) as u64)));
                     }
-                } else if let Some(k) = st.xkb.as_mut()
-                    && k.repeat.is_some_and(|r| r.0 == code)
-                {
-                    k.stop_repeat("released");
+                } else {
+                    if let Some(k) = st.xkb.as_mut()
+                        && k.repeat.is_some_and(|r| r.0 == code)
+                    {
+                        k.stop_repeat("released");
+                    }
+                    st.key_up(code);
                 }
             }
             _ => {}

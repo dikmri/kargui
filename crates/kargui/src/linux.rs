@@ -276,6 +276,9 @@ pub(crate) fn key_for(base: u32, now: u32) -> Option<Key> {
         0xffb0..=0xffb9 => Some(DIGITS[(now - 0xffb0) as usize]),
         // KP_Separator・KP_Decimal（文字だけ。段 0 の KP_Delete を送らない）
         0xffac | 0xffae => None,
+        // 「+」の書いてあるキー: 今の記号が + なら（日本語の配列の Shift+;）、段 0 が「=」の時（US の配列）と同じく Plus。
+        // Windows の VK_OEM_PLUS と同じ考え（Ctrl と押して大きくする）
+        0x2b => Some(Key::Plus),
         _ => key_of(base),
     }
 }
@@ -306,6 +309,14 @@ pub(crate) fn key_of(sym: u32) -> Option<Key> {
         0xff56 | 0xff9b => Key::PageDown,
         0xff63 | 0xff9e => Key::Insert,
         0xff67 => Key::ContextMenu,
+        // 記号のキー（段 0。US の = は + の書いてあるキー）とテンキーの + -
+        0x3d | 0xffab => Key::Plus,
+        0x2d | 0xffad => Key::Minus,
+        0x2c => Key::Comma,
+        0x2e => Key::Period,
+        0x2f => Key::Slash,
+        0x5b => Key::BracketLeft,
+        0x5d => Key::BracketRight,
         _ => return None,
     })
 }
@@ -459,6 +470,23 @@ mod tests {
         // ふつうのキーは段 0 のまま（Shift+a は A のキー）
         assert_eq!(key_for(0x61, 0x41), Some(Key::A));
         assert_eq!(key_for(0x35, 0x25), Some(Key::Num5));
+    }
+
+    #[test]
+    fn punctuation_keys_are_named_like_the_keys_with_plus_and_minus_on_them() {
+        // US の配列: = のキー（Shift で +）は Plus、- は Minus
+        assert_eq!(key_for(0x3d, 0x3d), Some(Key::Plus));
+        assert_eq!(key_for(0x3d, 0x2b), Some(Key::Plus));
+        assert_eq!(key_for(0x2d, 0x2d), Some(Key::Minus));
+        // 日本語の配列: ; のキーの Shift が +（Ctrl+Shift+; で大きくする）。- のキーの Shift は = で、Minus のまま
+        assert_eq!(key_for(0x3b, 0x2b), Some(Key::Plus));
+        assert_eq!(key_for(0x3b, 0x3b), None);
+        assert_eq!(key_for(0x2d, 0x3d), Some(Key::Minus));
+        // テンキー
+        assert_eq!(key_for(0xffab, 0xffab), Some(Key::Plus));
+        assert_eq!(key_for(0xffad, 0xffad), Some(Key::Minus));
+        assert_eq!((key_for(0x2c, 0x3c), key_for(0x2e, 0x3e), key_for(0x2f, 0x3f)), (Some(Key::Comma), Some(Key::Period), Some(Key::Slash)));
+        assert_eq!((key_for(0x5b, 0x7b), key_for(0x5d, 0x7d)), (Some(Key::BracketLeft), Some(Key::BracketRight)));
     }
 
     #[test]

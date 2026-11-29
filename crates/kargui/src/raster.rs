@@ -64,6 +64,8 @@ impl Canvas<'_> {
                 let Some(area) = IRect::covering(q.bounds()).intersect(&clip) else { continue };
                 if let Some(i) = q.image_index() {
                     self.image(q, area, &list.images[i]);
+                } else if let Some(i) = q.surface_index() {
+                    self.surface(q, area, &list.surfaces[i]);
                 } else if q.is_glyph() {
                     self.glyph(q, area, atlas, atlas_size);
                 } else {
@@ -143,6 +145,35 @@ impl Canvas<'_> {
                 let og = (g + (((dst >> 8) & 0xff) * inv + 127) / 255).min(255);
                 let or = (r + (((dst >> 16) & 0xff) * inv + 127) / 255).min(255);
                 self.px[i] = 0xff00_0000 | (or << 16) | (og << 8) | ob;
+            }
+        }
+    }
+
+    /// 外の絵の面を等倍で重ねる（面の左上が q.rect の左上。乗算済みの 0xAARRGGBB。不透明な行はそのまま写す）
+    fn surface(&mut self, q: &Quad, area: IRect, surface: &crate::surface::Surface) {
+        let s = surface.lock();
+        let (ox, oy) = (q.rect[0] as i32, q.rect[1] as i32);
+        let Some(area) = area.intersect(&IRect::new(ox, oy, s.width as i32, s.height as i32)) else { return };
+        for y in area.y..area.bottom() {
+            let src_row = ((y - oy) as u32 * s.width) as usize;
+            let src = &s.pixels[src_row + (area.x - ox) as usize..src_row + (area.right() - ox) as usize];
+            let row = (y * self.width) as usize;
+            let dst = &mut self.px[row + area.x as usize..row + area.right() as usize];
+            if src.iter().all(|&p| p >> 24 == 0xff) {
+                dst.copy_from_slice(src);
+                continue;
+            }
+            for (d, &p) in dst.iter_mut().zip(src) {
+                let a = p >> 24;
+                if a == 0xff {
+                    *d = p;
+                } else if a > 0 {
+                    let inv = 255 - a;
+                    let ob = ((p & 0xff) + ((*d & 0xff) * inv + 127) / 255).min(255);
+                    let og = (((p >> 8) & 0xff) + (((*d >> 8) & 0xff) * inv + 127) / 255).min(255);
+                    let or = (((p >> 16) & 0xff) + (((*d >> 16) & 0xff) * inv + 127) / 255).min(255);
+                    *d = 0xff00_0000 | (or << 16) | (og << 8) | ob;
+                }
             }
         }
     }

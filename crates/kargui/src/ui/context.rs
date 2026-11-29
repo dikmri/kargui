@@ -212,6 +212,8 @@ pub(crate) enum PointerShape {
     Move,
     /// 右下へ広げる形（浮いたまとまりの、大きさを変える印の上）
     NwseResize,
+    /// 外の絵の面の上で、アプリが決めた形（SurfaceView::cursor）
+    Surface(crate::surface::Cursor),
 }
 
 /// 一覧の、前のフレームでの場所と中身の高さ（物理ピクセル）
@@ -351,6 +353,10 @@ pub(crate) struct Prev {
     pub occluders: Vec<(Rect, usize)>,
     /// 自由に描く面の場所（ポインターを面の座標にする）
     pub canvases: HashMap<Id, Rect>,
+    /// 外の絵の面（Ui::surface）の場所（物理ピクセル。入力を面の座標にする）
+    pub surfaces: HashMap<Id, Rect>,
+    /// 日本語入力を使う外の絵の面と、その文字を打つ位置（窓の物理ピクセル。SurfaceView::ime）
+    pub surface_ime: HashMap<Id, Rect>,
     /// 引っ張り出せる部品（Handle::drag_source）: 見えている範囲、影に書く文字、描いた時の当たりの数
     /// （後から上に描いた物に隠れているかを見る）。描いた順
     pub drag_sources: Vec<(Id, Rect, String, usize)>,
@@ -535,6 +541,10 @@ pub(crate) struct Context {
     pub title: String,
     /// 窓の題を変える頼み（Ui::set_title。窓の処理がフレームの後に取り出して OS に渡す）
     pub title_request: Option<String>,
+    /// 全画面にする（true）・戻す（false）頼み（Ui::set_fullscreen）。窓の処理が取り出す
+    pub fullscreen_request: Option<bool>,
+    /// 全画面か（頼んだ時と、窓の処理が知らせた時に変わる）
+    pub fullscreen: bool,
     /// 入力欄の中のクリック（場所と Shift）
     pub pointer_text: Option<(Id, f32, f32, bool, u8)>,
     /// 入力欄を押したまま動かした最後の位置（入力欄, x, y）。押した所から選ぶ
@@ -559,6 +569,16 @@ pub(crate) struct Context {
     /// ドッキングにタブを引っ張っている間に、最後に記録したポインターの下（まとまりと落とす先）。変わった時だけ記録する
     pub dock_zone_log: Option<String>,
     pub clipboard: Box<dyn Clipboard>,
+    /// 外の絵の面へ渡す入力（面ごと。次のビューで Ui::surface が受け取る）
+    pub surface_events: HashMap<Id, Vec<crate::surface::SurfaceEvent>>,
+    /// ポインターが上にある外の絵の面（離れた時に PointerLeave を送る）
+    pub surface_hover: Option<Id>,
+    /// ボタンを押した外の絵の面と、押しているボタンの数（離すまで入力をその面へ送る）
+    pub surface_capture: Option<(Id, u8)>,
+    /// 窓がキーボードの焦点を持っている
+    pub window_focused: bool,
+    /// キーボードの焦点を持っていると知らせた外の絵の面（FocusIn・FocusOut を 1 度ずつ送るため）
+    pub surface_focus: HashSet<Id>,
     // ---- 描いた結果 ----
     /// 文字を打つ位置と、変換中の文字の範囲（物理ピクセル）。IME に知らせる
     pub caret: Option<Rect>,
@@ -664,6 +684,8 @@ impl Context {
             tab_leaves: false,
             title: String::new(),
             title_request: None,
+            fullscreen_request: None,
+            fullscreen: false,
             pointer_text: None,
             pointer_text_drag: None,
             press_text: None,
@@ -677,6 +699,11 @@ impl Context {
             want_frame: false,
             dock_zone_log: None,
             clipboard,
+            surface_events: HashMap::new(),
+            surface_hover: None,
+            surface_capture: None,
+            window_focused: true,
+            surface_focus: HashSet::new(),
             caret: None,
             preedit_rect: None,
             input_rect: None,
@@ -886,7 +913,89 @@ impl Context {
     /// 日本語入力（IME）を向ける入力欄: 焦点のある入力欄。パスワードの欄では IME を切る（打った字を IME の変換や
     /// 学習に渡さない。Windows のパスワードの欄（ES_PASSWORD）と同じ）。窓の処理はこれで IME を入れるか決める
     pub fn ime_target(&self) -> Option<Id> {
-        self.focus.filter(|f| self.prev.inputs.contains_key(f) && !self.prev.passwords.contains(f))
+        self.focus.filter(|f| (self.prev.inputs.contains_key(f) && !self.prev.passwords.contains(f)) || self.prev.surface_ime.contains_key(f))
+    }
+
+    /// 外の絵の面 id へ入力を送る（次のビューで Ui::surface が受け取る）
+    fn surface_event(&mut self, id: Id, e: crate::surface::SurfaceEvent) {
+        self.surface_events.entry(id).or_default().push(e);
+    }
+
+    /// (x, y) でいちばん上に見えている外の絵の面。ダイアログが開いている時は、その中の物だけ
+    fn surface_at(&self, x: f32, y: f32) -> Option<Id> {
+        let top = self.prev.hits.iter().rev().find(|h| h.rect.contains(x, y))?;
+        if !self.prev.surfaces.contains_key(&top.id) || !top.enabled {
+            return None;
+        }
+        if let Some(d) = self.top_dialog()
+            && !d.focus.contains(&top.id)
+        {
+            return None;
+        }
+        Some(top.id)
+    }
+
+    /// 外の絵の面へ、加工していないポインターの入力を渡す。窓の座標を面の左上からの論理ピクセルにする
+    fn raw_pointer(&mut self, x: f32, y: f32, kind: crate::input::RawPointer, mods: Mods) {
+        use crate::input::RawPointer as R;
+        use crate::surface::SurfaceEvent as S;
+        if kind == R::Leave {
+            if self.surface_capture.is_none()
+                && let Some(h) = self.surface_hover.take()
+            {
+                self.surface_event(h, S::PointerLeave);
+            }
+            return;
+        }
+        let under = self.surface_at(x, y);
+        // 浮き出し（メニューなど）が開いている間は、外を押すと閉じるだけで、面には届けない
+        let popup = self.top_popup().is_some();
+        if self.surface_capture.is_none() && self.surface_hover != under {
+            if let Some(h) = self.surface_hover {
+                self.surface_event(h, S::PointerLeave);
+            }
+            self.surface_hover = under;
+        }
+        let Some(target) = self.surface_capture.map(|c| c.0).or(under) else { return };
+        let Some(r) = self.prev.surfaces.get(&target).copied() else {
+            self.surface_capture = None;
+            return;
+        };
+        let (lx, ly) = ((x - r.x) / self.scale, (y - r.y) / self.scale);
+        match kind {
+            R::Move => self.surface_event(target, S::PointerMove { x: lx, y: ly, mods }),
+            R::Button { button, down: true, count } => {
+                if popup && self.surface_capture.is_none() {
+                    return;
+                }
+                self.surface_capture = Some((target, self.surface_capture.map_or(1, |c| c.1.saturating_add(1))));
+                self.surface_event(target, S::PointerDown { x: lx, y: ly, button, count, mods });
+            }
+            R::Button { button, down: false, .. } => {
+                let Some((id, n)) = self.surface_capture else { return };
+                self.surface_event(id, S::PointerUp { x: lx, y: ly, button, mods });
+                if n <= 1 {
+                    self.surface_capture = None;
+                    // 面の外で離した: 今ポインターの下にある物に合わせる
+                    if under != Some(id) {
+                        self.surface_event(id, S::PointerLeave);
+                        self.surface_hover = under;
+                        if let Some(u) = under {
+                            self.surface_event(u, S::PointerMove { x: lx, y: ly, mods });
+                        }
+                    }
+                } else {
+                    self.surface_capture = Some((id, n - 1));
+                }
+            }
+            R::Wheel { dx, dy, notches } => {
+                if popup {
+                    return;
+                }
+                self.surface_event(target, S::Wheel { x: lx, y: ly, dx: dx / self.scale, dy: dy / self.scale, notches, mods });
+            }
+            R::Leave => {}
+        }
     }
 
     /// 前のフレームで (x, y) にあった、押せる部品（上に重なっている物）。
@@ -1094,7 +1203,8 @@ impl Context {
     pub fn handle(&mut self, events: Vec<Event>) {
         for e in events {
             // コードの欄は Tab を字下げに使う。Esc の直後の Tab だけは焦点を移す（キーボードで欄から出る道）
-            let in_code = self.focus.is_some_and(|f| self.prev.code_fields.contains(&f));
+            // 外の絵の面も、Tab を自分で使う（ページの中で焦点を動かすなど）。Esc の直後の Tab で出る
+            let in_code = self.focus.is_some_and(|f| self.prev.code_fields.contains(&f) || self.prev.surfaces.contains_key(&f));
             let leaves = match &e {
                 Event::Key { .. } => std::mem::take(&mut self.tab_leaves),
                 Event::Char(c) if !c.is_control() => std::mem::take(&mut self.tab_leaves),
@@ -1388,7 +1498,7 @@ impl Context {
                         }
                 }
                 Event::Key { key: Key::Enter | Key::Space, mods: Mods { ctrl: false, alt: false, .. } }
-                    if self.focus.is_some_and(|f| !self.is_text_input(f)) =>
+                    if self.focus.is_some_and(|f| !self.is_text_input(f) && !self.prev.surfaces.contains_key(&f)) =>
                 {
                     self.clicked = self.focus;
                     self.clicked_by_key = true;
@@ -1419,6 +1529,45 @@ impl Context {
                         (false, false) => Key::Left,
                     };
                     self.keys.push(Event::Key { key, mods: Mods::default() });
+                }
+                Event::ImePreedit(s) if self.focus.is_some_and(|f| self.prev.surface_ime.contains_key(&f)) => {
+                    let f = self.focus.unwrap_or(Id(0));
+                    self.surface_event(f, crate::surface::SurfaceEvent::ImePreedit { text: s, cursor: None });
+                }
+                Event::ImeClauses { cursor, .. } if self.focus.is_some_and(|f| self.prev.surface_ime.contains_key(&f)) => {
+                    // 文節の区切りは変換中の文字のすぐ後に届く。キャレットの位置だけを、送る前の変換中の文字に付ける
+                    if let Some(f) = self.focus
+                        && let Some(crate::surface::SurfaceEvent::ImePreedit { text, cursor: c }) = self.surface_events.get_mut(&f).and_then(|v| v.last_mut())
+                    {
+                        // 文節の位置は UTF-16 の数。面へはバイトの位置で渡す
+                        *c = cursor.map(|u| {
+                            let mut n = 0;
+                            text.char_indices().find(|&(_, ch)| {
+                                let past = n >= u;
+                                n += ch.len_utf16();
+                                past
+                            })
+                            .map_or(text.len(), |(b, _)| b)
+                        });
+                    }
+                }
+                Event::ImeCommit(s) if self.focus.is_some_and(|f| self.prev.surface_ime.contains_key(&f)) => {
+                    let f = self.focus.unwrap_or(Id(0));
+                    self.surface_event(f, crate::surface::SurfaceEvent::ImeCommit { text: s });
+                }
+                Event::RawPointer { x, y, kind, mods } => self.raw_pointer(x, y, kind, mods),
+                Event::RawKey { code, key, text, down, repeat, mods } => {
+                    use crate::surface::SurfaceEvent as S;
+                    if let Some(f) = self.focus.filter(|f| self.prev.surfaces.contains_key(f)) {
+                        let e = if down { S::KeyDown { key, code, text, repeat, mods } } else { S::KeyUp { key, code, mods } };
+                        self.surface_event(f, e);
+                    }
+                }
+                Event::WindowFocus(on) => {
+                    if self.window_focused != on {
+                        self.window_focused = on;
+                        self.want_frame = true;
+                    }
                 }
                 Event::ImePreedit(s) => {
                     // 変換が始まった時に入力欄の選択を消すため、入力欄にも届ける
@@ -1500,6 +1649,8 @@ impl Context {
         self.press_now = None;
         self.context_request = None;
         self.tray_input.clear();
+        // 描かなかった外の絵の面への入力は捨てる
+        self.surface_events.clear();
     }
 }
 
