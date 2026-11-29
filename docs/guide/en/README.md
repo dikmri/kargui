@@ -1,4 +1,4 @@
-<!-- source: ja/README.md fnv=8371ed198734ef5b -->
+<!-- source: ja/README.md fnv=99048e551f2dde2d -->
 # The kargui guide (English)
 
 kargui is a light GUI framework for writing Windows desktop apps in Rust.
@@ -30,5 +30,6 @@ updated in the same change, the check (`cargo run -p xtask -- guide-check`) fail
 21. [Color and time pickers](21-color-and-time.md)
 22. [Rich text](22-rich-text.md)
 23. [Docking](23-dock.md)
+24. [Surfaces, full screen and the clipboard](24-surfaces.md)
 
 Each item of the API is described in `cargo doc -p kargui --open`. When an AI writes code with kargui, give it `docs/llms.txt`.

@@ -38,7 +38,7 @@ use objc2_foundation::{
 use crate::app::{App, Frame, Options};
 use crate::cpu_frame;
 use crate::damage::Summary;
-use crate::input::{A11yAction, Event, Key, Mods};
+use crate::input::{A11yAction, Event, Key, Mods, RawPointer};
 use crate::log;
 use crate::mac_keys::{key_of, mods_of, typed};
 use crate::runtime::Runtime;
@@ -945,6 +945,7 @@ impl Window {
         self.apply_a11y_actions();
         if let Some(focused) = self.delegate.ivars().focus.take() {
             log::event("window.focus", &format!("focused={focused}{}", self.tag()), &format!("app_active={app_active}"));
+            self.push(Event::WindowFocus(focused));
             if let Some(ev) = self.a11y.update_view_focus_state(focused) {
                 ev.raise();
             }
@@ -1047,6 +1048,13 @@ impl Window {
         self.events.push(e);
         self.need_frame = true;
         self.why = "input";
+    }
+
+    /// 外の絵の面へそのまま渡す入力。面を描いていない窓では送らない（ポインターを動かすたびに描かないため）
+    fn push_raw(&mut self, e: Event) {
+        if !self.rt.cx.prev.surfaces.is_empty() {
+            self.push(e);
+        }
     }
 
     /// 窓の中の大きさと拡大率を読み直す。変わったら true
@@ -1507,6 +1515,14 @@ fn frame(w: &mut Window, app: &mut dyn App, started: Instant) -> bool {
         log::event("window.title", &t, "setTitle");
         w.title = t;
     }
+    // 全画面（Ui::set_fullscreen）。toggleFullScreen: は今と違う時だけ呼ぶ
+    if let Some(on) = w.rt.cx.fullscreen_request.take() {
+        let now = w.ns.styleMask().contains(NSWindowStyleMask::FullScreen);
+        if now != on {
+            w.ns.toggleFullScreen(None);
+        }
+        log::event("window.fullscreen", &format!("on={on} was={now}"), "toggleFullScreen");
+    }
     // 窓を隠す・出す（Ui::hide_window・show_window。トレイに隠れるアプリなど）
     if let Some(show) = w.rt.cx.show_request.take() {
         if show {
@@ -1609,6 +1625,7 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
                 let target = w.rt.cx.hit(x, y).map(|h| h.id);
                 log::event("click", &format!("x={x:.0} y={y:.0} count={count}"), &format!("target={target:?}"));
                 w.push(Event::PointerDown { x, y, shift: mods.shift, count });
+                w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button: crate::surface::PointerButton::Left, down: true, count }, mods });
                 w.left_down = true;
                 *last_press = Some((Instant::now(), x, y, count));
             } else {
@@ -1621,20 +1638,48 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
             let (x, y) = w.to_physical(ev.locationInWindow());
             if w.left_down {
                 w.push(Event::PointerUp { x, y });
+                w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button: crate::surface::PointerButton::Left, down: false, count: 1 }, mods });
                 w.left_down = false;
+            }
+            true
+        }
+        // 左以外のボタンは、外の絵の面にだけ渡す（右を離した時は、続く右クリックのメニューも渡す）。
+        // buttonNumber は 2 が真ん中、3 が戻る、4 が進む
+        NSEventType::RightMouseDown | NSEventType::OtherMouseDown | NSEventType::OtherMouseUp => {
+            use crate::surface::PointerButton as B;
+            let (x, y) = w.to_physical(ev.locationInWindow());
+            let button = match (ty, ev.buttonNumber()) {
+                (NSEventType::RightMouseDown, _) => Some(B::Right),
+                (_, 2) => Some(B::Middle),
+                (_, 3) => Some(B::Back),
+                (_, 4) => Some(B::Forward),
+                _ => None,
+            };
+            if let Some(button) = button
+                && inside(w, x, y)
+            {
+                let down = ty != NSEventType::OtherMouseUp;
+                w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button, down, count: 1 }, mods });
             }
             true
         }
         NSEventType::RightMouseUp => {
             let (x, y) = w.to_physical(ev.locationInWindow());
+            w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Button { button: crate::surface::PointerButton::Right, down: false, count: 1 }, mods });
             if inside(w, x, y) {
                 log::event("context_menu", &format!("x={x:.0} y={y:.0}"), "sent");
                 w.push(Event::ContextMenu { x, y });
             }
             true
         }
+        NSEventType::RightMouseDragged | NSEventType::OtherMouseDragged => {
+            let (x, y) = w.to_physical(ev.locationInWindow());
+            w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Move, mods });
+            true
+        }
         NSEventType::MouseMoved | NSEventType::LeftMouseDragged => {
             let (x, y) = w.to_physical(ev.locationInWindow());
+            w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Move, mods });
             if w.left_down {
                 w.push(Event::PointerMove { x, y });
             }
@@ -1651,6 +1696,20 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
         }
         NSEventType::ScrollWheel => {
             let (x, y) = w.to_physical(ev.locationInWindow());
+            // 外の絵の面へは物理ピクセルの量と、ホイールなら刻みの数を渡す（下へ・右へが正）
+            if inside(w, x, y) {
+                let s = w.scale as f32;
+                let precise = ev.hasPreciseScrollingDeltas();
+                let (rdx, rdy) = if precise {
+                    (-ev.scrollingDeltaX() as f32 * s, -ev.scrollingDeltaY() as f32 * s)
+                } else {
+                    (-ev.deltaX() as f32 * WHEEL_STEP, -ev.deltaY() as f32 * WHEEL_STEP)
+                };
+                if rdx != 0.0 || rdy != 0.0 {
+                    let notches = (!precise).then(|| (-ev.deltaX() as f32, -ev.deltaY() as f32));
+                    w.push_raw(Event::RawPointer { x, y, kind: RawPointer::Wheel { dx: rdx, dy: rdy, notches }, mods });
+                }
+            }
             // 上へ回す（指を下へ）と正の量が来る。kargui は下へが正（論理ピクセル）
             let dy = if ev.hasPreciseScrollingDeltas() { -ev.scrollingDeltaY() as f32 } else { -ev.deltaY() as f32 * WHEEL_STEP };
             if dy != 0.0 && inside(w, x, y) {
@@ -1680,6 +1739,9 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
                 w.view.begin_key(key_of(code).map(|k| (k, mods)));
                 return true;
             }
+            // 外の絵の面へは、押したキーをそのまま渡す（文字は Command・Control の無い時だけ）
+            let text: String = if mods.ctrl { String::new() } else { ev.characters().map(|c| c.to_string().chars().filter(|c| typed(*c)).collect()).unwrap_or_default() };
+            w.push_raw(Event::RawKey { code: code as u32, key: key_of(code), text, down: true, repeat, mods });
             if let Some(key) = key_of(code) {
                 if !repeat {
                     log::event("key", &format!("code={code} key={key:?} mods={mods:?}"), "sent");
@@ -1700,7 +1762,12 @@ fn handle(w: &mut Window, ev: &NSEvent, last_press: &mut Option<(Instant, f32, f
             // AppKit に渡すと、受け手の無いキーで警告の音が鳴る
             false
         }
-        NSEventType::KeyUp | NSEventType::FlagsChanged => false,
+        NSEventType::KeyUp => {
+            let code = ev.keyCode();
+            w.push_raw(Event::RawKey { code: code as u32, key: key_of(code), text: String::new(), down: false, repeat: false, mods });
+            false
+        }
+        NSEventType::FlagsChanged => false,
         _ => true,
     }
 }

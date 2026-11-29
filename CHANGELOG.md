@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+Added while porting a web browser (Search) to Linux with kargui, where the pages are drawn by
+WebKitGTK and shown inside a kargui window:
+
+- `Ui::surface` and `Surface`: pixels drawn outside kargui — a video, a web page, an emulator's
+  screen — shown one to one with the screen's pixels. A `Surface` is written from any thread
+  (`Surface::update` with the rectangles that changed, or `Surface::set`), and only the parts that
+  changed are redrawn: written areas are remembered in 16-pixel cells, and the "draw only what
+  changed" summary takes each window tile's newest cell. The GPU renderer draws a copy taken when
+  the surface changes.
+- `SurfaceView::events` gives the input over a surface as the system gave it (`SurfaceEvent`):
+  pointer moves and leaving, every button (`PointerButton`: left, middle, right, back, forward)
+  pressed and released, the wheel with logical pixels and wheel steps, keys pressed and released
+  with the physical key's number and the text they type, the input method's composition and
+  committed text (with `SurfaceView::ime`), and the focus coming and going (with the window too).
+  A focused surface keeps Tab (Escape then Tab moves on, as in a code editor); keys still reach
+  `Ui::shortcut`. A click that closes a pop-up does not reach the surface, and a dialog blocks it.
+  Windows, X11, Wayland and macOS send the new input; kargui sends it only to windows that draw a
+  surface, so other apps do not draw on every pointer move.
+- `SurfaceView::cursor` and `Cursor`: the pointer's shape over a surface, with CSS's names
+  (Wayland's cursor-shape protocol, X cursor themes with the old names as fallbacks, Windows'
+  standard cursors). `Cursor::Hidden` hides it.
+- `SurfaceView::size`, `pixel_size`, `scale` and `has_focus`.
+- `Ui::set_fullscreen` and `Ui::is_fullscreen` (Wayland `set_fullscreen`, X11
+  `_NET_WM_STATE_FULLSCREEN`, Windows without the frame over the monitor, macOS
+  `toggleFullScreen:`). On Wayland the state follows the compositor's configure.
+- `Ui::clipboard_text` and `Ui::set_clipboard_text`: the system clipboard's text, for content that
+  is not in a kargui text field.
+- Tests: `Harness::move_to` and `Harness::click_button`; the other `Harness` input reaches surfaces
+  too, in the form the system would send it.
+
 Added while writing a code editor with kargui (an app that uses kargui for real, to find what is
 missing):
 

@@ -29,5 +29,6 @@ API が変わったのにガイドを直していないと、検査（`cargo run
 21. [色と時刻の選択](21-color-and-time.md)
 22. [書式付きの文字](22-rich-text.md)
 23. [ドッキング](23-dock.md)
+24. [外の絵を描く面・全画面・クリップボード](24-surfaces.md)
 
 API の一つ一つの説明は、`cargo doc -p kargui --open` で読めます。AI に書かせる時は `docs/llms.txt` を渡してください。
