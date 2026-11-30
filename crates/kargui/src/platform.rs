@@ -715,7 +715,9 @@ thread_local! {
     static BEFORE_FULLSCREEN: std::cell::RefCell<std::collections::HashMap<isize, (isize, WINDOWPLACEMENT)>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// 窓を全画面にする（枠を外してモニターいっぱいに広げる）・元の形と場所に戻す
+/// 窓を全画面にする（枠を外してモニターいっぱいに広げる）・元の形と場所に戻す。
+/// どちらも窓を前面に出さない（SWP_NOACTIVATE）。ほかのアプリが前面にある時に呼ばれても前面を奪わない。
+/// 前面にある窓は今まで通りタスクバーを覆う。最大化から戻す SetWindowPlacement は、もう最大化の窓なので前面を動かさない
 fn set_fullscreen(hwnd: HWND, on: bool) {
     unsafe {
         let key = hwnd.0 as isize;
@@ -731,12 +733,12 @@ fn set_fullscreen(hwnd: HWND, on: bool) {
             let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
             SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW.0 as isize));
             let r = mi.rcMonitor;
-            let ok = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            let ok = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
             log::event("window.fullscreen", "on=true", &format!("{ok:?}"));
         } else if let Some((style, wp)) = BEFORE_FULLSCREEN.with(|b| b.borrow_mut().remove(&key)) {
             SetWindowLongPtrW(hwnd, GWL_STYLE, style);
             let _ = SetWindowPlacement(hwnd, &wp);
-            let ok = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            let ok = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
             log::event("window.fullscreen", "on=false", &format!("{ok:?}"));
         }
     }
