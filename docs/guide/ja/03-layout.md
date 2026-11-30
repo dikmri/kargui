@@ -1,4 +1,4 @@
-<!-- covers: Ui::row Ui::column Ui::stack Ui::fill Ui::space Handle::width Handle::height Handle::grow Handle::gap Handle::padding Handle::align Size Align Ui::set_padding Ui::set_gap sig=6ec8a790ae06df48 -->
+<!-- covers: Ui::row Ui::column Ui::stack Ui::fill Ui::space Handle::width Handle::height Handle::grow Handle::min_width Handle::gap Handle::padding Handle::align Size Align Ui::set_padding Ui::set_gap sig=1cd54404ed811545 -->
 # 並べ方
 
 画面の一番外は、上から下へ並ぶ列です。横に並べたい時は `row`、縦に並べたい時は `column` を使います。
@@ -37,6 +37,20 @@ ui.row(|ui| {
 });
 # });
 ```
+
+`grow()` で広がる物も、中身より狭くはなりません。入力欄の中身の幅は 200 なので、窓が狭いと、行は窓の端からはみ出します。狭い窓でも行を収めたい時は、`min_width` でいちばん狭い幅を決めます。場所が足りなければ、その幅まで縮みます。
+
+```rust
+# let mut query = String::new();
+# kargui::test::example(|ui| {
+ui.row(|ui| {
+    ui.text_input(&mut query).grow().min_width(60.0); // 狭い窓では 60 まで縮む
+    ui.button("閉じる");
+});
+# });
+```
+
+中身の大きさ（`Size::Auto`）の物に付けると、その幅より狭くなりません。`Size::Fixed` の幅は変わりません。
 
 ## すき間と余白
 

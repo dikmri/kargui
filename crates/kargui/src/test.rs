@@ -6977,6 +6977,51 @@ mod tests {
         assert_ne!(img.rgb(x, (line.y + line.h + 2.0) as u32), 0x000000, "面の外には描かない");
     }
 
+    /// 左に決まった幅の列、右に検索の行とページ。右の列は 200 足らずで、入力欄の既定の幅（200）と閉じるボタンは入らない
+    #[derive(Default)]
+    struct ShortRow {
+        find: String,
+        name: String,
+    }
+
+    impl App for ShortRow {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.row(|ui| {
+                ui.label("Tabs").width(Size::Fixed(100.0));
+                ui.column(|ui| {
+                    ui.row(|ui| {
+                        ui.text_input(&mut self.find).grow().min_width(60.0).label("Find");
+                        ui.button("Close");
+                    });
+                    ui.label("Page").grow();
+                })
+                .grow()
+                .label("Right");
+            })
+            .width(Size::Fixed(300.0));
+            ui.row(|ui| {
+                ui.text_input(&mut self.name).min_width(240.0).label("Name");
+                ui.button("OK").min_width(120.0);
+            });
+        }
+    }
+
+    #[test]
+    fn a_growing_field_with_min_width_shrinks_to_fit_a_short_row() {
+        let h = Harness::new(ShortRow::default());
+        let tabs = h.find("Tabs").unwrap();
+        let right = h.find("Right").unwrap();
+        assert_eq!(right.x + right.w, tabs.x + 300.0, "右の列は行の右端で終わる（入力欄に押し広げられない）");
+        let find = h.find("Find").unwrap();
+        let close = h.find("Close").unwrap();
+        assert!(find.w < 200.0 && find.w >= 60.0, "入力欄が縮む: {}", find.w);
+        assert!(close.x >= find.x + find.w, "ボタンは入力欄の右");
+        assert!(close.x + close.w <= right.x + right.w, "閉じるボタンが列の中に収まる");
+        // 中身の幅の物は、いちばん狭い幅まで広がる
+        assert_eq!(h.find("Name").unwrap().w, 240.0);
+        assert_eq!(h.find("OK").unwrap().w, 120.0);
+    }
+
     /// 木の表示の見本
     #[derive(Default)]
     struct Folders {

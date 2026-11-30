@@ -4252,6 +4252,29 @@ impl Handle<'_> {
         self
     }
 
+    /// Sets the narrowest this widget may be (logical pixels). A widget that takes the remaining
+    /// width ([`grow`](Self::grow), [`Size::Fill`]) otherwise never gets narrower than its
+    /// content — a text field's is 200 — so in a row too short for everything it pushes the row,
+    /// and the window's content, past the window's edge. With `min_width` it gives up width down
+    /// to this instead, and asks its parent for no more. A widget as wide as its content
+    /// ([`Size::Auto`]) is made at least this wide; a [`Size::Fixed`] width is kept.
+    ///
+    /// ```
+    /// # let mut query = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.row(|ui| {
+    ///     ui.text_input(&mut query).grow().min_width(60.0);
+    ///     ui.button("Next");
+    ///     ui.button("Close");
+    /// });
+    /// # });
+    /// ```
+    pub fn min_width(self, width: f32) -> Self {
+        let w = (width * self.scale).round();
+        self.tree.layout[self.idx].min_w = Some(w);
+        self
+    }
+
     /// Sets the height ([`Size::Fixed`] is in logical pixels).
     ///
     /// ```
@@ -4647,6 +4670,19 @@ macro_rules! common {
             /// ```
             pub fn grow(self) -> Self {
                 Self { h: self.h.grow(), ..self }
+            }
+            /// Sets the narrowest it may be. See [`Handle::min_width`].
+            ///
+            /// ```
+            #[doc = $setup]
+            /// # kargui::test::example(|ui| {
+            /// ui.row(|ui| {
+            #[doc = concat!("     ui.", $make, ".grow().min_width(60.0);")]
+            /// });
+            /// # });
+            /// ```
+            pub fn min_width(self, width: f32) -> Self {
+                Self { h: self.h.min_width(width), ..self }
             }
             /// Sets the accessibility name. See [`Handle::label`].
             ///

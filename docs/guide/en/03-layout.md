@@ -1,5 +1,5 @@
-<!-- source: ja/03-layout.md fnv=5181bf67fc925dac -->
-<!-- covers: Ui::row Ui::column Ui::stack Ui::fill Ui::space Handle::width Handle::height Handle::grow Handle::gap Handle::padding Handle::align Size Align Ui::set_padding Ui::set_gap sig=6ec8a790ae06df48 -->
+<!-- source: ja/03-layout.md fnv=8b70ab61e790b876 -->
+<!-- covers: Ui::row Ui::column Ui::stack Ui::fill Ui::space Handle::width Handle::height Handle::grow Handle::min_width Handle::gap Handle::padding Handle::align Size Align Ui::set_padding Ui::set_gap sig=1cd54404ed811545 -->
 # Layout
 
 The outermost level of the screen is a column that goes from top to bottom. Use `row` to place things side by side and `column` to place them one below another.
@@ -38,6 +38,20 @@ ui.row(|ui| {
 });
 # });
 ```
+
+A widget that grows with `grow()` still never gets narrower than its content. A text field's content is 200 wide, so in a narrow window the row runs past the window's edge. To keep the row inside a narrow window, set the narrowest width with `min_width`: when there is not enough room, the widget shrinks down to it.
+
+```rust
+# let mut query = String::new();
+# kargui::test::example(|ui| {
+ui.row(|ui| {
+    ui.text_input(&mut query).grow().min_width(60.0); // down to 60 in a narrow window
+    ui.button("Close");
+});
+# });
+```
+
+On a widget as large as its content (`Size::Auto`), it makes the widget at least that wide. A `Size::Fixed` width does not change.
 
 ## Gaps and padding
 
