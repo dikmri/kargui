@@ -258,38 +258,28 @@ pub(crate) fn layout(tree: &mut Tree, cx: &mut Context) {
     if again {
         layout::layout(&mut tree.layout, 0, window);
     }
-    // 中身が短くなってスクロールの位置が端を越えたら、端に戻してもう一度置く
+    // 中身が短くなってスクロールの位置が端を越えたら、端に戻してもう一度置く。重ねて出す物の中は、まだ置かれて
+    // いない（中身の高さが 0）ので、ここで端に戻すと、ホイールで動かした位置が毎回 0 に戻る。置いてから戻す
     let mut clamped = false;
-    for i in 0..tree.info.len() {
-        if matches!(tree.info[i].kind, Kind::Scroll) {
-            let l = &mut tree.layout[i];
-            let max = (l.content - l.rect.h).max(0.0).round();
-            if l.offset > max {
-                l.offset = max;
-                cx.scrolls.insert(tree.info[i].id, max / cx.scale);
-                clamped = true;
-            }
+    for (i, &overlaid) in in_overlay.iter().enumerate() {
+        if !overlaid && clamp_scroll(tree, cx, i) {
+            clamped = true;
         }
     }
     if clamped {
         layout::layout(&mut tree.layout, 0, window);
     }
-    // 頼まれた部品を、いちばん近いスクロールの入れ物の上端へ持ってくる
+    // 頼まれた部品を、いちばん近いスクロールの入れ物の上端へ持ってくる（重ねて出す物の中の部品は、置いてから）
+    let mut overlay_target = None;
     if let Some(target) = cx.scroll_into_view.take()
         && let Some(t) = tree.info.iter().position(|n| n.id == target) {
-            let scroller = (0..tree.info.len()).rev().find(|&s| matches!(tree.info[s].kind, Kind::Scroll) && contains(tree, s, t));
-            if let Some(s) = scroller {
-                let l = &tree.layout[s];
-                let max = (l.content - l.rect.h).max(0.0).round();
-                let want = (l.offset + tree.layout[t].rect.y - (l.rect.y + l.pad.1)).clamp(0.0, max).round();
-                if (want - l.offset).abs() > 0.5 {
-                    tree.layout[s].offset = want;
-                    cx.scrolls.insert(tree.info[s].id, want / cx.scale);
-                    layout::layout(&mut tree.layout, 0, window);
-                }
+            if in_overlay[t] {
+                overlay_target = Some(t);
+            } else if bring_into_view(tree, cx, t) {
+                layout::layout(&mut tree.layout, 0, window);
             }
         }
-    place_overlays(tree, cx, window);
+    place_overlays(tree, cx, window, overlay_target);
     // 書式付きの文字の部分（子）の四角は、置いた後の幅で並べた結果から決める
     super::rich::place_spans(tree, cx);
 }
@@ -297,8 +287,38 @@ pub(crate) fn layout(tree: &mut Tree, cx: &mut Context) {
 /// 重ねて出す物の中で折り返す文の、望む幅の上限（論理ピクセル。読みやすい長さの 1 行）
 const OVERLAY_TEXT_W: f32 = 480.0;
 
-/// 重ねて出す物を置く（ふつうの配置の後。出す元の部品の場所が決まってから）
-fn place_overlays(tree: &mut Tree, cx: &mut Context, window: Rect) {
+/// スクロールの入れ物 i の位置が中身の端を越えていたら、端に戻す（戻したら true）
+fn clamp_scroll(tree: &mut Tree, cx: &mut Context, i: usize) -> bool {
+    if !matches!(tree.info[i].kind, Kind::Scroll) {
+        return false;
+    }
+    let l = &mut tree.layout[i];
+    let max = (l.content - l.rect.h).max(0.0).round();
+    if l.offset <= max {
+        return false;
+    }
+    l.offset = max;
+    cx.scrolls.insert(tree.info[i].id, max / cx.scale);
+    true
+}
+
+/// 部品 t を、それを含むいちばん近いスクロールの入れ物の上端へ持ってくる（動かしたら true）
+fn bring_into_view(tree: &mut Tree, cx: &mut Context, t: usize) -> bool {
+    let Some(s) = (0..tree.info.len()).rev().find(|&s| matches!(tree.info[s].kind, Kind::Scroll) && contains(tree, s, t)) else { return false };
+    let l = &tree.layout[s];
+    let max = (l.content - l.rect.h).max(0.0).round();
+    let want = (l.offset + tree.layout[t].rect.y - (l.rect.y + l.pad.1)).clamp(0.0, max).round();
+    if (want - l.offset).abs() <= 0.5 {
+        return false;
+    }
+    tree.layout[s].offset = want;
+    cx.scrolls.insert(tree.info[s].id, want / cx.scale);
+    true
+}
+
+/// 重ねて出す物を置く（ふつうの配置の後。出す元の部品の場所が決まってから）。`target` は、見える所へ持って
+/// くるよう頼まれた、重ねて出す物の中の部品
+fn place_overlays(tree: &mut Tree, cx: &mut Context, window: Rect, target: Option<usize>) {
     let (margin, gap) = (px(cx, 8.0), px(cx, 4.0));
     // ダイアログは、kargui が描く題の帯の下の真ん中に出す
     let body = tree.info.iter().position(|n| matches!(n.kind, Kind::TitleBar { .. })).map_or(window, |i| {
@@ -328,6 +348,18 @@ fn place_overlays(tree: &mut Tree, cx: &mut Context, window: Rect) {
                 }
         }
         if again {
+            place_overlay(tree, &o, window, body, margin, gap);
+        }
+        // 置いて中身の高さが分かったので、中のスクロールの位置を端に収め、頼まれた部品を見える所へ持ってくる
+        let inside = subtree(tree, o.idx);
+        let mut moved = false;
+        for &i in &inside {
+            moved |= clamp_scroll(tree, cx, i);
+        }
+        if let Some(t) = target.filter(|t| inside.contains(t)) {
+            moved |= bring_into_view(tree, cx, t);
+        }
+        if moved {
             place_overlay(tree, &o, window, body, margin, gap);
         }
     }

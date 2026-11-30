@@ -3623,6 +3623,69 @@ mod tests {
         assert!(!h.app().open);
     }
 
+    /// 長い中身をスクロールの入れ物に入れたダイアログ（アプリの設定で、下の項目にホイールで届かなかった。中身を
+    /// 並べる前に位置を端へ戻していたので、ダイアログの中のスクロールの位置は毎回 0 に戻っていた）
+    struct ScrollDialog {
+        open: bool,
+        jump: Option<usize>,
+    }
+
+    impl App for ScrollDialog {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.label("Behind");
+            let jump = self.jump.take();
+            ui.dialog(&mut self.open, "Settings", |ui| {
+                ui.scroll(|ui| {
+                    for i in 0..60 {
+                        let row = ui.label(format!("Row {i}"));
+                        if jump == Some(i) {
+                            row.scroll_into_view();
+                        }
+                    }
+                })
+                .height(Size::Fixed(200.0));
+            });
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_scroll_area_in_a_dialog() {
+        let mut h = Harness::with_size(ScrollDialog { open: true, jump: None }, 600.0, 400.0, 1.0);
+        let first = h.find("Row 0").unwrap();
+        h.scroll("Row 1", 300.0);
+        let moved = h.find("Row 0").unwrap();
+        assert!(moved.y < first.y - 250.0, "ホイールで下へ動く: {first:?} → {moved:?}");
+        // 次のフレームでも、その位置のまま
+        h.frame();
+        assert_eq!(h.find("Row 0").unwrap().y, moved.y);
+        // いちばん下で止まる
+        let area = h.rt.cx.prev.lists[0].rect;
+        let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        h.send(vec![Event::Wheel { x, y, dy: 100_000.0 }]);
+        let last = h.find("Row 59").unwrap();
+        assert!((last.bottom() - area.bottom()).abs() <= 8.0, "最後の行 {last:?} が下端 {area:?}");
+        // ダイアログの外のホイールは、中を動かさない
+        let at_end = h.find("Row 0").unwrap();
+        h.scroll("Behind", -3000.0);
+        assert_eq!(h.find("Row 0").unwrap(), at_end);
+        // 上の端へ戻る
+        h.send(vec![Event::Wheel { x, y, dy: -100_000.0 }]);
+        assert_eq!(h.find("Row 0").unwrap(), first);
+    }
+
+    #[test]
+    fn scroll_into_view_reaches_into_a_dialog() {
+        let mut h = Harness::with_size(ScrollDialog { open: true, jump: None }, 600.0, 400.0, 1.0);
+        let area = h.rt.cx.prev.lists[0].rect;
+        // 頼まれた行を、ダイアログの中の入れ物の上端へ持ってくる
+        h.app_mut().jump = Some(30);
+        h.frame();
+        assert_eq!(h.find("Row 30").unwrap().y, area.y);
+        h.app_mut().jump = Some(4);
+        h.frame();
+        assert_eq!(h.find("Row 4").unwrap().y, area.y);
+    }
+
     #[test]
     fn tooltip_shows_after_the_pointer_rests_and_on_keyboard_focus() {
         let mut h = Harness::new(Layers::default());
