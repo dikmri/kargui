@@ -12,6 +12,11 @@
   edge. With `min_width` it shrinks down to that width instead. On a widget as wide as its content
   it sets the least width. Found while porting a web browser: its find bar, a growing field and
   three buttons, made the page wider than the window when the window was narrow.
+- Fixed: a scroll area inside a dialog (`Ui::dialog`) did not scroll with the wheel, and
+  `scroll_into_view` did not reach a widget in one. The position was brought back within the
+  content before the dialog's content was laid out, when its height was still 0, so it went back to
+  the top every frame. Found while porting a web browser: the lower groups of its Settings dialog
+  could not be reached.
 
 ## 0.6.0 (2026-11-30)
 
