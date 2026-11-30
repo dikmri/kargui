@@ -1,4 +1,4 @@
-<!-- covers: Ui::grid Ui::split_left_right Ui::split_top_bottom Split::label Split::grow Split::height Split::changed Ui::canvas Drawing::rect Drawing::rounded_rect Drawing::circle Drawing::line Drawing::polyline Drawing::polygon Drawing::text Drawing::image CanvasView::pointer CanvasView::clicked_at Harness::drag sig=e5b37aca5ba6090b -->
+<!-- covers: Ui::grid Ui::split_left_right Ui::split_top_bottom Split::label Split::grow Split::height Split::changed Ui::canvas Drawing::rect Drawing::rounded_rect Drawing::circle Drawing::line Drawing::polyline Drawing::polygon Drawing::text Drawing::image CanvasView::height CanvasView::pointer CanvasView::clicked_at Harness::drag sig=ff5505179810e1f0 -->
 # 格子・仕切り・自由に描く面
 
 ## 格子
@@ -65,6 +65,20 @@ ui.canvas(240.0, 120.0, |d| {
 ```
 
 描ける物は、四角（`rect`・`rounded_rect`）、円（`circle`）、線（`line`・`polyline`）、塗った多角形（`polygon`）、文字（`text`）、画像（`image`）です。後に描いた物が上に重なり、面の外には描きません。斜めの線と多角形は kargui が自分で塗って文字と同じ表に入れるので、CPU と GPU のどちらの描き方でも同じ絵になります。画像は、今は CPU の描き方だけで描きます。
+
+面の大きさは、ほかの部品と同じく `.width(..)` と `.height(..)` でも決められます。`Size::Fill(1.0)` にすると、置いた所いっぱいに広がります。描く関数は最後の大きさを知らないので、大きめに描けば、面からはみ出た所は描かれません。たとえば、2 つの列の間の、行と同じ高さの縦線です。
+
+```rust
+use kargui::{Rect, Size};
+# kargui::test::example(|ui| {
+ui.row(|ui| {
+    ui.label("タブ");
+    let color = ui.theme().separator;
+    ui.canvas(1.0, 1.0, |d| d.rect(Rect::new(0.0, 0.0, 1.0, 10_000.0), color)).height(Size::Fill(1.0));
+    ui.label("ページ");
+});
+# });
+```
 
 ポインターの操作は、返ってきた値に聞きます。
 

@@ -6915,6 +6915,27 @@ pub struct CanvasView<'t> {
 common!(CanvasView, "", "canvas(100.0, 50.0, |d| d.circle((50.0, 25.0), 10.0, kargui::rgb(0x000000)))");
 
 impl CanvasView<'_> {
+    /// Sets the height, as [`width`](Self::width) sets the width: [`Size::Fill`] makes the
+    /// surface as tall as the space it is in, such as a line between two columns that is as tall
+    /// as the row. The drawing does not know the final size; what falls outside the surface is
+    /// not drawn. See [`Handle::height`].
+    ///
+    /// ```
+    /// use kargui::{Rect, Size};
+    /// # kargui::test::example(|ui| {
+    /// ui.row(|ui| {
+    ///     ui.label("Tabs");
+    ///     let color = ui.theme().separator;
+    ///     ui.canvas(1.0, 1.0, |d| d.rect(Rect::new(0.0, 0.0, 1.0, 10_000.0), color)).height(Size::Fill(1.0));
+    ///     ui.label("Page");
+    /// })
+    /// .height(Size::Fixed(300.0));
+    /// # });
+    /// ```
+    pub fn height(self, size: Size) -> Self {
+        Self { h: self.h.height(size), ..self }
+    }
+
     /// Where the pointer is while the surface is pressed (also outside it, while dragging), in
     /// the surface's coordinates. `None` when it is not pressed.
     ///
