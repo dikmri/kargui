@@ -1,5 +1,5 @@
-<!-- source: ja/14-grids-splits-canvas.md fnv=f45043ac47f82091 -->
-<!-- covers: Ui::grid Ui::split_left_right Ui::split_top_bottom Split::label Split::grow Split::height Split::changed Ui::canvas Drawing::rect Drawing::rounded_rect Drawing::circle Drawing::line Drawing::polyline Drawing::polygon Drawing::text Drawing::image CanvasView::pointer CanvasView::clicked_at Harness::drag sig=e5b37aca5ba6090b -->
+<!-- source: ja/14-grids-splits-canvas.md fnv=4163e0246265ad48 -->
+<!-- covers: Ui::grid Ui::split_left_right Ui::split_top_bottom Split::label Split::grow Split::height Split::changed Ui::canvas Drawing::rect Drawing::rounded_rect Drawing::circle Drawing::line Drawing::polyline Drawing::polygon Drawing::text Drawing::image CanvasView::height CanvasView::pointer CanvasView::clicked_at Harness::drag sig=ff5505179810e1f0 -->
 # Grids, split panes and drawing surfaces
 
 ## Grids
@@ -66,6 +66,20 @@ ui.canvas(240.0, 120.0, |d| {
 ```
 
 You can draw rectangles (`rect`, `rounded_rect`), circles (`circle`), lines (`line`, `polyline`), filled polygons (`polygon`), text (`text`) and images (`image`). Later shapes are drawn over earlier ones, and nothing is drawn outside the surface. kargui fills diagonal lines and polygons itself and puts them in the same atlas as text, so the CPU and GPU renderers draw the same picture. Images are drawn only by the CPU renderer for now.
+
+Like other widgets, a surface's size can also be set with `.width(..)` and `.height(..)`. With `Size::Fill(1.0)` it fills the space it is in. The drawing function does not know the final size, so draw generously: what falls outside the surface is not drawn. For example, a line between two columns, as tall as the row:
+
+```rust
+use kargui::{Rect, Size};
+# kargui::test::example(|ui| {
+ui.row(|ui| {
+    ui.label("Tabs");
+    let color = ui.theme().separator;
+    ui.canvas(1.0, 1.0, |d| d.rect(Rect::new(0.0, 0.0, 1.0, 10_000.0), color)).height(Size::Fill(1.0));
+    ui.label("Page");
+});
+# });
+```
 
 Ask the returned value about the pointer.
 

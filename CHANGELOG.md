@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `CanvasView::height`: a canvas's height can be a `Size` like its width (`Size::Fill(1.0)` makes
+  it as tall as the space it is in). Found while porting a web browser: the line between the tabs
+  and the page was a canvas as tall as the page had been, which kept the window from getting
+  shorter after leaving full screen.
+
 ## 0.6.0 (2026-11-30)
 
 kargui was used to write real apps, and what they found missing was added: a code editor (a field

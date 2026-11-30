@@ -6947,6 +6947,36 @@ mod tests {
         assert_ne!(on_line, bg, "線が描かれている");
     }
 
+    /// 行と同じ高さの縦線（2 つの列の間の線）を、大きさを決めない面で描く見本
+    struct Divided;
+
+    impl App for Divided {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.row(|ui| {
+                ui.label("Left");
+                ui.canvas(1.0, 1.0, |d| d.rect(crate::Rect::new(0.0, 0.0, 1.0, 10_000.0), crate::rgb(0x000000)))
+                    .height(Size::Fill(1.0))
+                    .label("Line");
+                ui.label("Right");
+            })
+            .height(Size::Fixed(300.0));
+            ui.label("Below");
+        }
+    }
+
+    #[test]
+    fn a_canvas_can_be_as_tall_as_its_row_and_draws_nothing_outside_it() {
+        let mut h = Harness::new(Divided);
+        let line = h.find("Line").unwrap();
+        assert_eq!((line.w, line.h), (1.0, 300.0), "行の高さまで伸びる");
+        let below = h.find("Below").unwrap();
+        assert!(below.y >= line.y + line.h, "高い絵を描いても、行は高くならない");
+        let img = h.render();
+        let x = line.x as u32;
+        assert_eq!(img.rgb(x, (line.y + 150.0) as u32), 0x000000, "線は面の中に描かれる");
+        assert_ne!(img.rgb(x, (line.y + line.h + 2.0) as u32), 0x000000, "面の外には描かない");
+    }
+
     /// 木の表示の見本
     #[derive(Default)]
     struct Folders {
