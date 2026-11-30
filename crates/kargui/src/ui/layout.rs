@@ -107,6 +107,9 @@ pub(crate) struct LayoutNode {
     /// Stack の子のとき、入れ物の左上からの位置（物理ピクセル）。大きさは Fixed か測った大きさで、入れ物の中に収める
     /// （はみ出す位置は内側へ寄せるので、大きな数を渡すと右下の隅に置ける）。Stack の大きさには数えない
     pub at: Option<(f32, f32)>,
+    /// いちばん狭い幅（Handle::min_width。物理ピクセル）。Fill の物は、場所が足りない時に中身の幅ではなくこの幅まで縮み、
+    /// 親にもこの幅を伝える（CSS の min-width）。Auto の物はこれより狭くならない。Fixed の物には効かない
+    pub min_w: Option<f32>,
     // 結果
     pub measured: (f32, f32),
     pub rect: Rect,
@@ -133,6 +136,7 @@ impl LayoutNode {
             full_h: 0.0,
             clip: false,
             at: None,
+            min_w: None,
             measured: (0.0, 0.0),
             rect: Rect::default(),
         }
@@ -189,6 +193,13 @@ pub(crate) fn measure(nodes: &mut [LayoutNode], i: usize) -> (f32, f32) {
         (if matches!(width, Size::Fill(_)) { 0.0 } else { m.0 }, if matches!(height, Size::Fill(_)) { 0.0 } else { m.1 })
     } else {
         m
+    };
+    // いちばん狭い幅: Fill の物は中身の幅の代わりにこの幅を親に伝え、分ける時もここまで縮む（入力欄の既定の幅 200 は中身
+    // ではないので、狭い行では縮んでよい）。Auto の物はこの幅まで広げる
+    let m = match (nodes[i].min_w, width) {
+        (Some(min), Size::Fill(_)) => (min, m.1),
+        (Some(min), Size::Auto) => (m.0.max(min), m.1),
+        _ => m,
     };
     // 一部だけ見せる物は、見せる高さだけを親に伝え、元の高さは並べる時のために覚える
     let m = match nodes[i].reveal {

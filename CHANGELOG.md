@@ -6,6 +6,12 @@
   it as tall as the space it is in). Found while porting a web browser: the line between the tabs
   and the page was a canvas as tall as the page had been, which kept the window from getting
   shorter after leaving full screen.
+- `Handle::min_width` (and on every widget): the narrowest a widget may be. A widget that grows
+  (`grow()`, `Size::Fill`) never got narrower than its content, and a text field's content is 200
+  wide, so in a narrow window a row with a growing text field pushed the window's content past its
+  edge. With `min_width` it shrinks down to that width instead. On a widget as wide as its content
+  it sets the least width. Found while porting a web browser: its find bar, a growing field and
+  three buttons, made the page wider than the window when the window was narrow.
 
 ## 0.6.0 (2026-11-30)
 

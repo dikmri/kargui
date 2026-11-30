@@ -1432,6 +1432,23 @@ ui.column(|ui| {
 .width(Size::Fixed(200.0));
 ```
 
+### `pub fn min_width(self, width: f32) -> Self`
+
+Sets the narrowest this widget may be (logical pixels). A widget that takes the remaining
+width ([`grow`](Self::grow), [`Size::Fill`]) otherwise never gets narrower than its
+content — a text field's is 200 — so in a row too short for everything it pushes the row,
+and the window's content, past the window's edge. With `min_width` it gives up width down
+to this instead, and asks its parent for no more. A widget as wide as its content
+([`Size::Auto`]) is made at least this wide; a [`Size::Fixed`] width is kept.
+
+```
+ui.row(|ui| {
+    ui.text_input(&mut query).grow().min_width(60.0);
+    ui.button("Next");
+    ui.button("Close");
+});
+```
+
 ### `pub fn height(self, size: Size) -> Self`
 
 Sets the height ([`Size::Fixed`] is in logical pixels).
