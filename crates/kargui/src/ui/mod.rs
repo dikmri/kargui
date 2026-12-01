@@ -3953,6 +3953,27 @@ impl<'a> Ui<'a> {
         self.cx.set_dark(dark);
     }
 
+    /// Replaces the colors the widgets are drawn with, for this frame and the following ones,
+    /// until the system's dark mode changes or [`set_dark`](Self::set_dark) switches it. Start
+    /// from [`Theme::dark`] or [`Theme::light`] and change the fields you need; an app that wants
+    /// a palette of its own (an editor matching its brand, for example) calls this at the top of
+    /// its view. [`theme`](Self::theme) returns the colors in use.
+    ///
+    /// ```
+    /// use kargui::{rgb, Theme};
+    ///
+    /// # kargui::test::example(|ui| {
+    /// let mut theme = if ui.dark() { Theme::dark() } else { Theme::light() };
+    /// theme.background = rgb(0x1f1f1f);
+    /// theme.accent = rgb(0x0078d4);
+    /// ui.set_theme(theme);
+    /// assert_eq!(ui.theme().accent, rgb(0x0078d4));
+    /// # });
+    /// ```
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.cx.theme = theme;
+    }
+
     /// The window's font: the one text uses when its widget has no font of its own.
     ///
     /// ```
