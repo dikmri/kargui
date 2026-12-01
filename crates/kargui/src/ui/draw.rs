@@ -11,6 +11,19 @@ use crate::ui::dock::{DockGeom, GroupGeom};
 use crate::ui::{Kind, MenuMark, Overlay, OverlayKind, Place, TextKind, Tree};
 use crate::icon::Icon;
 
+/// キャレットの点滅の半分の周期（ミリ秒）。Windows の既定と同じ
+const CARET_BLINK_MS: u128 = 530;
+
+/// キャレットを今描くか。描かない間も、次に切り替わる時刻にフレームを頼む
+fn caret_blink(cx: &mut Context) -> bool {
+    let ms = cx.now.elapsed().as_millis();
+    let cycle = CARET_BLINK_MS * 2;
+    let phase = ms % cycle;
+    let wait = if phase < CARET_BLINK_MS { CARET_BLINK_MS - phase } else { cycle - phase };
+    cx.wake_by(cx.now + std::time::Duration::from_millis(wait as u64));
+    phase < CARET_BLINK_MS
+}
+
 /// 論理ピクセルの大きさ（拡大率を掛ける前）
 mod sz {
     pub const BUTTON_H: f32 = 32.0;
@@ -2142,7 +2155,13 @@ impl Painter<'_> {
             // IME の問い合わせに答えるための写し。変換中の文字の境目ごとの x も覚える
             let preedit_xs = if preedit.is_empty() { Vec::new() } else { (0..=n16).map(|k| (x0 + laid.x_of(start16 + k)).round()).collect() };
             self.cx.ime_field = Some(ImeField { id, value: value.to_string(), cursor, anchor, preedit_xs });
-            self.d.fill(caret, t.text, 0.0);
+            if preedit.is_empty() {
+                if caret_blink(self.cx) {
+                    self.d.fill(caret, t.text, 0.0);
+                }
+            } else {
+                self.d.fill(caret, t.text, 0.0);
+            }
             self.cx.caret = Some(caret);
             self.cx.input_rect = Some(r);
             if preedit.is_empty() {
@@ -2250,7 +2269,7 @@ impl Painter<'_> {
         if focused {
             let preedit_xs = if preedit.is_empty() { Vec::new() } else { (0..=n16).map(|k| (ox + laid.caret(start16 + k).0).round()).collect() };
             self.cx.ime_field = Some(ImeField { id, value: value.to_string(), cursor, anchor, preedit_xs });
-            if caret.bottom() > view.y && caret.y < view.bottom() {
+            if caret.bottom() > view.y && caret.y < view.bottom() && (preedit.is_empty() && caret_blink(self.cx) || !preedit.is_empty()) {
                 self.d.fill(caret, t.text, 0.0);
             }
             self.cx.caret = Some(caret);
@@ -2427,7 +2446,7 @@ impl Painter<'_> {
         if focused {
             let preedit_xs = if preedit.is_empty() { Vec::new() } else { (0..=n16).map(|k| (ox + laid.caret(start16 + k).0).round()).collect() };
             self.cx.ime_field = Some(ImeField { id, value: value.to_string(), cursor, anchor, preedit_xs });
-            if caret.bottom() > view.y && caret.y < view.bottom() && caret.right() > text_clip.x && caret.x < text_clip.right() {
+            if caret.bottom() > view.y && caret.y < view.bottom() && caret.right() > text_clip.x && caret.x < text_clip.right() && (preedit.is_empty() && caret_blink(self.cx) || !preedit.is_empty()) {
                 self.d.fill(caret, t.text, 0.0);
             }
             self.cx.caret = Some(caret);
