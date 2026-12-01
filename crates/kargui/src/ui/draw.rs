@@ -16,7 +16,7 @@ const CARET_BLINK_MS: u128 = 530;
 
 /// キャレットを今描くか。描かない間も、次に切り替わる時刻にフレームを頼む
 fn caret_blink(cx: &mut Context) -> bool {
-    let ms = cx.now.elapsed().as_millis();
+    let ms = cx.now.duration_since(cx.epoch).as_millis();
     let cycle = CARET_BLINK_MS * 2;
     let phase = ms % cycle;
     let wait = if phase < CARET_BLINK_MS { CARET_BLINK_MS - phase } else { cycle - phase };
