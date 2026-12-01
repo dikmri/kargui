@@ -2282,7 +2282,12 @@ impl Painter<'_> {
         let off = tree.info[i].disabled;
         let hc = self.cx.high_contrast;
         let radius = self.px(sz::RADIUS);
-        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        if code.frame {
+            self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        } else {
+            self.d.fill(r, if off { t.button } else { t.field }, 0.0);
+        }
+        let line = if code.frame { line } else { 0.0 };
         let (pad_x, pad_y) = (self.px(sz::INPUT_PAD), self.px(sz::AREA_PAD_Y));
         let bar_w = self.px(SCROLL_GUTTER);
         let view = Rect::new(r.x + line, r.y + line, (r.w - 2.0 * line).max(0.0), (r.h - 2.0 * line).max(0.0));

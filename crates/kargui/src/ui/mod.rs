@@ -5640,10 +5640,18 @@ impl TextArea<'_> {
 const DEFAULT_INDENT: &str = "    ";
 
 /// コードの欄（Ui::code_editor）の見た目。Kind::TextArea が持つ
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Code {
     /// 文字の色（UTF-16 の範囲 [始め, 終わり) と色。始めの順で、重ならない）
     pub colors: Vec<(usize, usize, Color)>,
+    /// 外側の枠と背景を描くか（既定は true）
+    pub frame: bool,
+}
+
+impl Default for Code {
+    fn default() -> Self {
+        Self { colors: Vec::new(), frame: true }
+    }
 }
 
 /// UTF-8 の範囲と色を、UTF-16 の範囲と色にする（文字列を頭から 1 回だけたどる）。文字の境目に無い端は次の境目へ
@@ -5764,6 +5772,21 @@ impl CodeEditor<'_> {
             && !unit.is_empty() {
                 e.indent = Some(unit.to_string());
             }
+        self
+    }
+    /// Draws the field without its frame and background, so it can sit in an editor that
+    /// paints its own background (the default is `true`).
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).frame(false).grow();
+    /// # });
+    /// ```
+    pub fn frame(mut self, frame: bool) -> Self {
+        if let Kind::TextArea { code: Some(c), .. } = self.h.kind() {
+            c.frame = frame;
+        }
         self
     }
     /// Colors parts of the text, for example the result of a syntax highlighter. Each item is

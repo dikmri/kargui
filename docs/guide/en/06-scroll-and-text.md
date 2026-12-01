@@ -56,3 +56,14 @@ jump_to = None;
 ```
 
 The table of contents and the headings may have the same names. `examples/reader` is a reading view with a table of contents, previous and next chapter buttons, and a text size slider.
+
+## A code field without a frame
+
+When the editor paints its own background, give `code_editor` `frame(false)`. It draws only the text and line numbers, without the frame and background.
+
+```rust
+# let mut source = String::from("fn main() {}");
+# kargui::test::example(|ui| {
+ui.code_editor(&mut source).frame(false).grow();
+# });
+```
