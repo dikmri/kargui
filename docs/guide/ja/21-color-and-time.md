@@ -1,4 +1,4 @@
-<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese sig=e317c6ca600891c4 Ui::set_theme -->
+<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese Ui::set_theme sig=805df86ae6c289d5 -->
 # 色と時刻の選択
 
 ## アプリの配色
@@ -18,6 +18,8 @@ assert_eq!(ui.theme().background, rgb(0x1f1f1f));
 ```
 
 `ui.set_dark` で明暗を切り替えると kargui の標準の配色に戻るので、切り替えた後にもう一度 `set_theme` を呼んでください。
+
+ハイコントラスト（`ui.high_contrast()`）の間は、`set_theme` は何もしません。ハイコントラストを選んだ人には、アプリの配色ではなく、ハイコントラストの配色で描きます。
 
 ## 時刻の選択
 

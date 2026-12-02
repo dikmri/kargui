@@ -17,6 +17,15 @@
   content before the dialog's content was laid out, when its height was still 0, so it went back to
   the top every frame. Found while porting a web browser: the lower groups of its Settings dialog
   could not be reached.
+- `Ui::set_theme`: an app can draw the widgets in a palette of its own. Start from `Theme::dark()`
+  or `Theme::light()`, change the fields you need and call it at the top of the view. While high
+  contrast is on it does nothing, so people who chose high contrast keep its colors.
+- `CodeEditor::frame(false)`: a code field without its frame and background, to sit on the page an
+  editor paints itself.
+- The caret in text fields blinks. It starts from shown whenever it moves or the text changes, so
+  it is always visible right after typing. It does not blink while motion is reduced
+  (`Ui::reduce_motion`) or while the window is in the background, so a window in the background is
+  not redrawn for it. Found while making a code editor (the three above).
 
 ## 0.6.0 (2026-11-30)
 

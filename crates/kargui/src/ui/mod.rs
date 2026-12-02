@@ -3959,6 +3959,9 @@ impl<'a> Ui<'a> {
     /// a palette of its own (an editor matching its brand, for example) calls this at the top of
     /// its view. [`theme`](Self::theme) returns the colors in use.
     ///
+    /// While high contrast is on ([`high_contrast`](Self::high_contrast)) it does nothing: people
+    /// who chose high contrast see its colors, not the app's.
+    ///
     /// ```
     /// use kargui::{rgb, Theme};
     ///
@@ -3967,11 +3970,17 @@ impl<'a> Ui<'a> {
     /// theme.background = rgb(0x1f1f1f);
     /// theme.accent = rgb(0x0078d4);
     /// ui.set_theme(theme);
-    /// assert_eq!(ui.theme().accent, rgb(0x0078d4));
+    /// if !ui.high_contrast() {
+    ///     assert_eq!(ui.theme().accent, rgb(0x0078d4));
+    /// }
     /// # });
     /// ```
     pub fn set_theme(&mut self, theme: Theme) {
-        self.cx.theme = theme;
+        // ハイコントラストの配色は、OS の設定が変わった時にだけ作り直す。毎フレーム呼ばれる所で上書きすると、選んだ人の
+        // 配色が消える
+        if !self.cx.high_contrast {
+            self.cx.theme = theme;
+        }
     }
 
     /// The window's font: the one text uses when its widget has no font of its own.
@@ -5774,8 +5783,9 @@ impl CodeEditor<'_> {
             }
         self
     }
-    /// Draws the field without its frame and background, so it can sit in an editor that
-    /// paints its own background (the default is `true`).
+    /// With `false`, draws the field without its frame and background, so it sits on whatever
+    /// the app painted underneath, like the page of an editor (the default is `true`). The caret
+    /// and the band of the caret's line still show where you are typing.
     ///
     /// ```
     /// # let mut code = String::new();

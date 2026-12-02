@@ -1,5 +1,5 @@
-<!-- source: ja/21-color-and-time.md fnv=75d87d93413bd32d -->
-<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese sig=e317c6ca600891c4 Ui::set_theme -->
+<!-- source: ja/21-color-and-time.md fnv=1d3da9ff98a26cdf -->
+<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese Ui::set_theme sig=805df86ae6c289d5 -->
 # Color and time pickers
 
 ## An app's palette
@@ -19,6 +19,8 @@ assert_eq!(ui.theme().background, rgb(0x1f1f1f));
 ```
 
 `ui.set_dark` switches back to kargui's standard palette, so call `set_theme` again after changing the mode.
+
+While high contrast is on (`ui.high_contrast()`), `set_theme` does nothing. People who chose high contrast see its colors, not the app's.
 
 ## Time picker
 
