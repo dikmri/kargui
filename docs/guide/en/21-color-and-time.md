@@ -1,6 +1,26 @@
-<!-- source: ja/21-color-and-time.md fnv=75d87d93413bd32d -->
-<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese sig=e317c6ca600891c4 -->
+<!-- source: ja/21-color-and-time.md fnv=1d3da9ff98a26cdf -->
+<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese Ui::set_theme sig=805df86ae6c289d5 -->
 # Color and time pickers
+
+## An app's palette
+
+`ui.set_theme(theme)` replaces the colors kargui's widgets use (`Theme`) with the app's own. Start from `Theme::dark()` or `Theme::light()`, change the fields you need, and call it at the top of the view every frame. `ui.theme()` reads the colors in use.
+
+```rust
+use kargui::{rgb, Theme};
+
+# kargui::test::example(|ui| {
+let mut theme = if ui.dark() { Theme::dark() } else { Theme::light() };
+theme.background = rgb(0x1f1f1f);
+theme.accent = rgb(0x0078d4);
+ui.set_theme(theme);
+assert_eq!(ui.theme().background, rgb(0x1f1f1f));
+# });
+```
+
+`ui.set_dark` switches back to kargui's standard palette, so call `set_theme` again after changing the mode.
+
+While high contrast is on (`ui.high_contrast()`), `set_theme` does nothing. People who chose high contrast see its colors, not the app's.
 
 ## Time picker
 

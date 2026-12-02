@@ -636,17 +636,26 @@ mod tests {
     #[test]
     fn many_lines_lay_out_without_counting_from_the_start_for_each_line() {
         let mut t = Text::new().unwrap();
-        let s = "ab設定\n".repeat(20_000);
-        let started = std::time::Instant::now();
-        let laid = t.layout(&s, BASE, None);
-        let took = started.elapsed();
-        eprintln!("20,000 行: {took:?}");
+        let mut lay = |n: usize| {
+            let s = "ab設定\n".repeat(n);
+            let started = std::time::Instant::now();
+            let laid = t.layout(&s, BASE, None);
+            (started.elapsed(), laid)
+        };
+        // 時間の長さではなく、行を 20 倍にした時の伸びで見る。前は「20,000 行が 30 秒以内」で見ていたが、遅い機械で
+        // ほかの試験と並んで走ると 30 秒を超えた（2026-12-01、Linux）。2 つを同じ条件で測れば、伸びは機械の速さに
+        // 左右されにくい。少ない方は多い方の前と後で測り、遅い方と比べる（多い方を測る間だけ混んだ時の分を減らす）
+        let (small, _) = lay(1_000);
+        let (took, laid) = lay(20_000);
+        let (small2, _) = lay(1_000);
+        let small = small.max(small2);
+        eprintln!("1,000 行: {small:?}、20,000 行: {took:?}");
         assert_eq!(laid.lines.len(), 20_001);
         // 行の位置は UTF-16 で数える（1 行は 5 つ: a b 設 定 と改行）
         assert_eq!((laid.lines[12_345].start, laid.lines[12_345].end), (12_345 * 5, 12_345 * 5 + 4));
-        // 試験の組み立て（最適化なし）で、直す前は 120 秒、直した後は 4 秒だった（Windows の portable の道）。遅い CI でも
-        // 両側に 4 倍の余裕がある所で切る
-        assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+        // 字数に比べた時間なら約 20 倍、行ごとに頭から数え直すと 2 乗で約 400 倍になる（直す前の 120 秒と 4 秒から見積もる
+        // と約 245 倍）。両側に 3 倍ほどの余裕がある 80 倍で切る
+        assert!(took < small * 80, "1,000 行: {small:?}、20,000 行: {took:?}");
     }
 
     /// 長い 1 行の終わりのキャレットの位置を、毎フレーム聞いても重くならない。parley はキャレットの x を、行の頭から

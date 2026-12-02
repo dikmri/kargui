@@ -582,6 +582,10 @@ pub(crate) struct Context {
     // ---- 描いた結果 ----
     /// 文字を打つ位置と、変換中の文字の範囲（物理ピクセル）。IME に知らせる
     pub caret: Option<Rect>,
+    /// キャレットの点滅を数え直す印（欄・文字数・キャレット・選択の端・窓の焦点）と、最後に変わった時刻。どれかが
+    /// 変わると、見える所から点滅を始める
+    pub caret_mark: Option<(Id, usize, usize, usize, bool)>,
+    pub caret_since: Instant,
     pub preedit_rect: Option<Rect>,
     pub input_rect: Option<Rect>,
     /// 焦点のある入力欄の写し（IME の問い合わせに答えるため）
@@ -705,6 +709,8 @@ impl Context {
             window_focused: true,
             surface_focus: HashSet::new(),
             caret: None,
+            caret_mark: None,
+            caret_since: Instant::now(),
             preedit_rect: None,
             input_rect: None,
             ime_field: None,

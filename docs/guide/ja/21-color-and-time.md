@@ -1,5 +1,25 @@
-<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese sig=e317c6ca600891c4 -->
+<!-- covers: Ui::time_picker TimePicker::changed TimePicker::minute_step Time::new Time::now Time::parse Time::hour Time::minute Time::minutes Time::from_minutes Time::add_minutes Ui::color_picker ColorPicker::changed ColorPicker::alpha ColorPicker::swatches Ui::set_color_text ColorText::english ColorText::japanese Ui::set_theme sig=805df86ae6c289d5 -->
 # 色と時刻の選択
+
+## アプリの配色
+
+`ui.set_theme(配色)` は、kargui の部品が使う色（`Theme`）をアプリの配色に置き換えます。`Theme::dark()` か `Theme::light()` から始めて、変えたい欄だけを書き換え、ビューの最初で毎回呼びます。`ui.theme()` で今使っている色を読めます。
+
+```rust
+use kargui::{rgb, Theme};
+
+# kargui::test::example(|ui| {
+let mut theme = if ui.dark() { Theme::dark() } else { Theme::light() };
+theme.background = rgb(0x1f1f1f);
+theme.accent = rgb(0x0078d4);
+ui.set_theme(theme);
+assert_eq!(ui.theme().background, rgb(0x1f1f1f));
+# });
+```
+
+`ui.set_dark` で明暗を切り替えると kargui の標準の配色に戻るので、切り替えた後にもう一度 `set_theme` を呼んでください。
+
+ハイコントラスト（`ui.high_contrast()`）の間は、`set_theme` は何もしません。ハイコントラストを選んだ人には、アプリの配色ではなく、ハイコントラストの配色で描きます。
 
 ## 時刻の選択
 

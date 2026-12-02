@@ -4393,6 +4393,111 @@ mod tests {
         assert_eq!(reddish(&mut h), 0);
     }
 
+    /// アプリの配色と、枠のないコードの欄（エディターのアプリ karcode を作る時に足した。2026-12-02）。背景と欄の色を
+    /// はっきり違う色にして、どちらが見えるかで確かめる
+    #[derive(Default)]
+    struct Themed {
+        src: String,
+        bare: bool,
+    }
+
+    impl App for Themed {
+        fn view(&mut self, ui: &mut Ui) {
+            let mut theme = if ui.dark() { crate::Theme::dark() } else { crate::Theme::light() };
+            theme.background = crate::rgb(0x102030);
+            theme.field = crate::rgb(0xff00ff);
+            ui.set_theme(theme);
+            ui.code_editor(&mut self.src).frame(!self.bare).hint("Code").rows(6);
+        }
+    }
+
+    #[test]
+    fn a_code_editor_without_a_frame_paints_no_background() {
+        let mut h = Harness::new(Themed::default());
+        let r = h.find("Code").unwrap();
+        // 行番号の列より右で、文字の無い下のほうの点
+        let (x, y) = ((r.x + r.w * 0.6) as u32, (r.bottom() - 6.0) as u32);
+        assert_eq!(h.render().rgb(x, y), 0xff00ff, "枠のある欄は欄の色で塗る");
+        h.app_mut().bare = true;
+        h.frame();
+        assert_eq!(h.render().rgb(x, y), 0x102030, "枠のない欄は塗らないので、下の背景が見える");
+    }
+
+    #[test]
+    fn set_theme_gives_way_to_high_contrast() {
+        let mut h = Harness::new(Themed::default());
+        assert_eq!(h.render().rgb(2, 2), 0x102030, "アプリの配色の背景");
+        // ハイコントラストを選んだ人には、アプリの配色ではなくハイコントラストの配色で描く
+        h.set_high_contrast(true);
+        assert_eq!(h.render().rgb(2, 2), 0xffffff, "明るいハイコントラストの背景");
+        h.set_high_contrast(false);
+        assert_eq!(h.render().rgb(2, 2), 0x102030, "ハイコントラストを切ると、アプリの配色に戻る");
+    }
+
+    /// キャレットの点滅の見本（karcode を作る時に足した。2026-12-02）
+    #[derive(Default)]
+    struct Blink {
+        name: String,
+    }
+
+    impl App for Blink {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.text_input(&mut self.name).label("Name");
+        }
+    }
+
+    /// キャレットが今見えているか（キャレットの真ん中と、その右の何も無い所の色が違えば見えている）
+    fn caret_shown(h: &mut Harness<Blink>) -> bool {
+        let c = h.rt.cx.caret.expect("焦点のある入力欄はキャレットの場所を覚える");
+        let img = h.render();
+        let (x, y) = ((c.x + c.w / 2.0) as u32, (c.y + c.h / 2.0) as u32);
+        img.rgb(x, y) != img.rgb(x + 6, y)
+    }
+
+    #[test]
+    fn the_caret_blinks_and_shows_again_at_once_when_typing() {
+        let mut h = Harness::new(Blink::default());
+        h.reduce_motion(false).click("Name");
+        assert!(caret_shown(&mut h), "焦点が来た時は見えている");
+        assert!(h.rt.cx.wake_at.is_some(), "消える時刻に起こしてもらう");
+        h.wait(std::time::Duration::from_millis(600));
+        assert!(!caret_shown(&mut h), "530 ms を過ぎると消える");
+        // 打った直後は、点滅の途中でも見える（打った所が分かるように）
+        h.type_text("a");
+        assert!(caret_shown(&mut h), "打った直後は見える");
+        h.wait(std::time::Duration::from_millis(300));
+        assert!(caret_shown(&mut h));
+        h.wait(std::time::Duration::from_millis(300));
+        assert!(!caret_shown(&mut h), "打ってから 530 ms を過ぎると消える");
+        // キャレットを動かした直後も見える
+        h.press(Key::Left);
+        assert!(caret_shown(&mut h), "動かした直後は見える");
+    }
+
+    #[test]
+    fn the_caret_stays_shown_without_motion_and_in_a_window_in_the_background() {
+        // 動きを減らす設定（試験台の既定）では点滅しない。点滅のために起こしてもらうことも無い
+        let mut h = Harness::new(Blink::default());
+        h.click("Name");
+        assert!(caret_shown(&mut h));
+        assert!(h.rt.cx.wake_at.is_none(), "点滅しないので起こしてもらわない");
+        h.wait(std::time::Duration::from_millis(600));
+        assert!(caret_shown(&mut h), "動きを減らす設定では消えない");
+        // 窓が裏にある間も点滅しない（裏の窓を 530 ms ごとに描き直さない）
+        let mut h = Harness::new(Blink::default());
+        h.reduce_motion(false).click("Name");
+        h.send(vec![Event::WindowFocus(false)]);
+        assert!(caret_shown(&mut h));
+        assert!(h.rt.cx.wake_at.is_none(), "裏の窓は起こしてもらわない");
+        h.wait(std::time::Duration::from_millis(600));
+        assert!(caret_shown(&mut h), "裏の窓では消えない");
+        // 窓が前に戻ると、見えている所から点滅を始める
+        h.wait(std::time::Duration::from_millis(400));
+        h.send(vec![Event::WindowFocus(true)]);
+        assert!(caret_shown(&mut h), "前に戻った直後は見える");
+        assert!(h.rt.cx.wake_at.is_some());
+    }
+
     /// 長い文字の入った入力欄は、見えている字だけを描く。家計簿のメモに 200 万字を貼ると、全部の字を毎フレーム
     /// 描く物に入れ、何も変わらないフレームでも 160 ms かかった（2026-11-28 の X11 の記録）
     #[test]

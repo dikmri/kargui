@@ -55,3 +55,14 @@ jump_to = None;
 ```
 
 目次と本文の見出しを同じ名前にしても構いません。`examples/reader` が、目次・前の章・次の章・文字の大きさを持つ読む画面の例です。
+
+## 枠のないコードの欄
+
+エディターが自分の背景を描く時は、`code_editor` に `frame(false)` を付けます。枠と背景を描かず、文字と行番号だけを置きます。欄の下には、アプリが描いた背景が見えます。打っている所は、キャレットとキャレットの行の帯で分かります。
+
+```rust
+# let mut source = String::from("fn main() {}");
+# kargui::test::example(|ui| {
+ui.code_editor(&mut source).frame(false).grow();
+# });
+```

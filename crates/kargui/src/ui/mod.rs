@@ -3953,6 +3953,36 @@ impl<'a> Ui<'a> {
         self.cx.set_dark(dark);
     }
 
+    /// Replaces the colors the widgets are drawn with, for this frame and the following ones,
+    /// until the system's dark mode changes or [`set_dark`](Self::set_dark) switches it. Start
+    /// from [`Theme::dark`] or [`Theme::light`] and change the fields you need; an app that wants
+    /// a palette of its own (an editor matching its brand, for example) calls this at the top of
+    /// its view. [`theme`](Self::theme) returns the colors in use.
+    ///
+    /// While high contrast is on ([`high_contrast`](Self::high_contrast)) it does nothing: people
+    /// who chose high contrast see its colors, not the app's.
+    ///
+    /// ```
+    /// use kargui::{rgb, Theme};
+    ///
+    /// # kargui::test::example(|ui| {
+    /// let mut theme = if ui.dark() { Theme::dark() } else { Theme::light() };
+    /// theme.background = rgb(0x1f1f1f);
+    /// theme.accent = rgb(0x0078d4);
+    /// ui.set_theme(theme);
+    /// if !ui.high_contrast() {
+    ///     assert_eq!(ui.theme().accent, rgb(0x0078d4));
+    /// }
+    /// # });
+    /// ```
+    pub fn set_theme(&mut self, theme: Theme) {
+        // ハイコントラストの配色は、OS の設定が変わった時にだけ作り直す。毎フレーム呼ばれる所で上書きすると、選んだ人の
+        // 配色が消える
+        if !self.cx.high_contrast {
+            self.cx.theme = theme;
+        }
+    }
+
     /// The window's font: the one text uses when its widget has no font of its own.
     ///
     /// ```
@@ -5619,10 +5649,18 @@ impl TextArea<'_> {
 const DEFAULT_INDENT: &str = "    ";
 
 /// コードの欄（Ui::code_editor）の見た目。Kind::TextArea が持つ
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Code {
     /// 文字の色（UTF-16 の範囲 [始め, 終わり) と色。始めの順で、重ならない）
     pub colors: Vec<(usize, usize, Color)>,
+    /// 外側の枠と背景を描くか（既定は true）
+    pub frame: bool,
+}
+
+impl Default for Code {
+    fn default() -> Self {
+        Self { colors: Vec::new(), frame: true }
+    }
 }
 
 /// UTF-8 の範囲と色を、UTF-16 の範囲と色にする（文字列を頭から 1 回だけたどる）。文字の境目に無い端は次の境目へ
@@ -5743,6 +5781,22 @@ impl CodeEditor<'_> {
             && !unit.is_empty() {
                 e.indent = Some(unit.to_string());
             }
+        self
+    }
+    /// With `false`, draws the field without its frame and background, so it sits on whatever
+    /// the app painted underneath, like the page of an editor (the default is `true`). The caret
+    /// and the band of the caret's line still show where you are typing.
+    ///
+    /// ```
+    /// # let mut code = String::new();
+    /// # kargui::test::example(|ui| {
+    /// ui.code_editor(&mut code).frame(false).grow();
+    /// # });
+    /// ```
+    pub fn frame(mut self, frame: bool) -> Self {
+        if let Kind::TextArea { code: Some(c), .. } = self.h.kind() {
+            c.frame = frame;
+        }
         self
     }
     /// Colors parts of the text, for example the result of a syntax highlighter. Each item is
