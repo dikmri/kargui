@@ -1,4 +1,4 @@
-<!-- covers: Ui::list List::show List::show_keyed List::selection Ui::fill List::grow List::separators List::scroll_to List::scroll_offset Label::right sig=3b692e2a30af5317 -->
+<!-- covers: Ui::list List::show List::show_keyed List::selection Ui::fill List::grow List::separators List::alternate_row_color List::scrollbar_track List::scrollbar_arrows List::smooth_wheel List::scroll_to List::scroll_offset Label::right sig=5539a4e18fd6d3cb -->
 # 一覧と表
 
 `ui.list(件数, 行の高さ)` は、見えている行だけを作る一覧です。1 万件でも 100 万件でも、1 フレームで作るのは見えている 20 行ほどです。
@@ -14,6 +14,14 @@ ui.list(items.len(), 32.0).grow().show(|ui, i| {
 ```
 
 利用者は、ホイール・スクロールの棒（つかむ、空いた所を押して 1 ページ）・Tab でスクロールできます。
+
+`alternate_row_color(色)` で 2 行目から 1 行おきに背景色を指定できます。`separators(false)` を合わせると行間の線を消せます。
+選択やキーボードフォーカスの表示は優先され、ハイコントラストが有効なときは交互の背景色を使いません。
+
+`scrollbar_track(色)` は、スクロールできる一覧のつまみの後ろに溝を描きます。ハイコントラストでは専用の配色を使います。
+`scrollbar_arrows(true)` も指定すると、溝の両端に 1 行ずつ動かす上下ボタンを表示します。溝を指定していない場合や、一覧の高さが足りない場合には表示しません。
+`smooth_wheel(true)` は Windows の通常のホイール入力を短い動きに分けます。細かいホイール入力、つまみのドラッグ、キーボード操作、OS が動きを減らす設定のときは直接移動します。
+`cargo run -p kargui --example gui_lab -- --style tauri` で、交互色・上下ボタン付きの溝・滑らかなホイールを試せます。`--scrollbar track` を足すと上下ボタンだけを外せます。
 
 ## 行を項目の id で区別する
 

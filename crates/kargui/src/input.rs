@@ -274,6 +274,9 @@ pub(crate) enum Event {
     FileDrop { x: f32, y: f32 },
     /// dy は論理ピクセル（下へ回すと正）
     Wheel { x: f32, y: f32, dy: f32 },
+    /// Windows の通常のノッチ。細かい入力や横のホイールと区別する
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    WheelNotch { x: f32, y: f32, dy: f32 },
     /// 横のホイール（横に倒すホイール、タッチパッドの横の動き、Shift+ホイール）。dx は論理ピクセル（右へが正）。
     /// shift は Shift+縦のホイールから作った時に true（横に動かせる物が無ければ、今までどおり縦に動かす）
     HWheel { x: f32, y: f32, dx: f32, shift: bool },

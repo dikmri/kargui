@@ -226,9 +226,19 @@ pub(crate) struct ListInfo {
     pub thumb: Option<Rect>,
     /// スクロールの棒を押せる範囲（つまみの列。一覧の高さ全部）
     pub bar: Option<Rect>,
+    pub arrows: Option<ScrollbarArrows>,
+    pub smooth_wheel: bool,
     /// 中身を描き終えた時の当たりの数（後から上に重ねた浮いたまとまりに隠れているかを見る。中に浮いたまとまりを持つ
     /// 外側の入れ物は、浮いたまとまりより後の数になるので隠れない）
     pub order: usize,
+}
+
+/// つまみが動ける溝の上下の端と、矢印で移動する 1 行の高さ（物理ピクセル）
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollbarArrows {
+    pub lane_start: f32,
+    pub lane_end: f32,
+    pub row_h: f32,
 }
 
 /// つかんでいるつまみ
@@ -286,6 +296,21 @@ impl Anim {
 
     pub fn done(&self, now: Instant) -> bool {
         self.dur.is_zero() || now >= self.start + self.dur
+    }
+}
+
+/// 通常のホイールの移動を短い減速曲線で分ける。最初の絵にも少し移動を入れる
+struct WheelScroll {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl WheelScroll {
+    fn value(&self, now: Instant) -> f32 {
+        let elapsed_ms = now.saturating_duration_since(self.start).as_secs_f32() * 1000.0;
+        let t = ((elapsed_ms + 8.0) / 112.0).min(1.0);
+        self.to + (self.from - self.to) * (1.0 - t).powi(3)
     }
 }
 
@@ -384,6 +409,7 @@ pub(crate) struct Context {
     pub edit_scroll: HashMap<Id, f32>,
     /// 一覧のスクロールの位置（論理ピクセル）
     pub scrolls: HashMap<Id, f32>,
+    wheel_scrolls: HashMap<Id, WheelScroll>,
     /// このフレームの時刻（Ui::now。試験台は skew で進める）
     pub now: Instant,
     /// 動く部品（進み具合・輪）の位相の起点
@@ -606,6 +632,7 @@ impl Context {
             edits: HashMap::new(),
             edit_scroll: HashMap::new(),
             scrolls: HashMap::new(),
+            wheel_scrolls: HashMap::new(),
             now: Instant::now(),
             epoch: Instant::now(),
             skew: Duration::ZERO,
@@ -867,6 +894,64 @@ impl Context {
         v
     }
 
+    fn wheel_scroll(&mut self, id: Id, dy: f32, max: f32, smooth: bool) {
+        let current = self.scrolls.get(&id).copied().unwrap_or(0.0);
+        if !smooth || self.reduce_motion {
+            self.stop_wheel_scroll(id);
+            self.scrolls.insert(id, (current + dy).clamp(0.0, max));
+            return;
+        }
+        let origin = self.wheel_scrolls.get(&id)
+            .filter(|a| (a.to - current) * dy > 0.0)
+            .map_or(current, |a| a.to);
+        let to = (origin + dy).clamp(0.0, max);
+        if current != to {
+            if origin != to {
+                self.wheel_scrolls.insert(id, WheelScroll { from: current, to, start: self.now });
+            }
+        } else {
+            self.stop_wheel_scroll(id);
+        }
+    }
+
+    pub fn stop_wheel_scroll(&mut self, id: Id) {
+        if !self.wheel_scrolls.is_empty() {
+            self.wheel_scrolls.remove(&id);
+        }
+    }
+
+    pub fn advance_wheel_scrolls(&mut self) {
+        if self.wheel_scrolls.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let scale = self.scale;
+        let reduce = self.reduce_motion;
+        self.wheel_scrolls.retain(|&id, anim| {
+            let value = anim.value(now);
+            let reached = reduce || (value * scale).round() == (anim.to * scale).round();
+            self.scrolls.insert(id, if reached { anim.to } else { value });
+            !reached
+        });
+    }
+
+    pub fn wheel_scrolls_need_frame(&mut self) -> bool {
+        if self.wheel_scrolls.is_empty() {
+            return false;
+        }
+        self.wheel_scrolls.retain(|id, a| {
+            self.prev.lists.iter().any(|l| {
+                if l.id != *id || !l.smooth_wheel {
+                    return false;
+                }
+                let max = ((l.content_h - l.rect.h) / self.scale).max(0.0);
+                let to = a.to.min(max);
+                max > 0.0 && self.scrolls.get(id).is_some_and(|&v| v != to)
+            })
+        });
+        !self.wheel_scrolls.is_empty()
+    }
+
     /// t までに起こしてもらう（早い方を残す）
     pub fn wake_by(&mut self, t: Instant) {
         self.wake_at = Some(self.wake_at.map_or(t, |w| w.min(t)));
@@ -1065,14 +1150,27 @@ impl Context {
     fn set_scroll(&mut self, l: &ListInfo, v: f32) -> f32 {
         let max = ((l.content_h - l.rect.h) / self.scale).max(0.0);
         let v = v.clamp(0.0, max);
+        self.stop_wheel_scroll(l.id);
         self.scrolls.insert(l.id, v);
         v
     }
 
-    /// スクロールの棒を押した。つまみならつかみ、空いた所ならそちらへ一覧の高さ 1 つ分動かす
+    /// 上下の矢印なら 1 行、つまみならつかみ、溝なら一覧の高さ 1 つ分動かす
     fn press_scrollbar(&mut self, l: &ListInfo, y: f32) {
         let Some(thumb) = l.thumb else { return };
+        self.stop_wheel_scroll(l.id);
         let now = self.scrolls.get(&l.id).copied().unwrap_or(0.0);
+        if let Some(arrows) = l.arrows {
+            let step = arrows.row_h / self.scale;
+            if y < arrows.lane_start {
+                self.set_scroll(l, now - step);
+                return;
+            }
+            if y >= arrows.lane_end {
+                self.set_scroll(l, now + step);
+                return;
+            }
+        }
         if y >= thumb.y && y < thumb.bottom() {
             self.drag = Some(ScrollDrag { list: l.id, grab: y - thumb.y, moves: 0 });
             log::event("scrollbar.grab", &format!("y={y} thumb_y={:.0}", thumb.y), &format!("scroll={now:.0}"));
@@ -1088,8 +1186,9 @@ impl Context {
     fn drag_scrollbar(&mut self, d: ScrollDrag, y: f32) {
         let Some(l) = self.prev.lists.iter().find(|l| l.id == d.list).cloned() else { return };
         let Some(thumb) = l.thumb else { return };
-        let track = l.rect.h - thumb.h;
-        let f = if track > 0.0 { ((y - d.grab - l.rect.y) / track).clamp(0.0, 1.0) } else { 0.0 };
+        let (start, span) = l.arrows.map_or((l.rect.y, l.rect.h), |a| (a.lane_start, a.lane_end - a.lane_start));
+        let travel = span - thumb.h;
+        let f = if travel > 0.0 { ((y - d.grab - start) / travel).clamp(0.0, 1.0) } else { 0.0 };
         let max = ((l.content_h - l.rect.h) / self.scale).max(0.0);
         self.set_scroll(&l, f * max);
     }
@@ -1401,15 +1500,16 @@ impl Context {
                 }
                 // 引っ張っている間の Esc は、引っ張りだけをやめる
                 Event::Key { key: Key::Escape, .. } if self.dnd.is_some() => self.cancel_drag("escape"),
-                Event::Wheel { x, y, dy } => {
+                Event::Wheel { x, y, dy } | Event::WheelNotch { x, y, dy } => {
                     // ダイアログの後ろはスクロールしない
                     if self.top_dialog().is_some_and(|d| !d.rect.contains(x, y)) {
                         continue;
                     }
                     if let Some(l) = self.prev.lists.iter().rev().find(|l| l.rect.contains(x, y) && !self.hidden(l.order, x, y)) {
                         let max = ((l.content_h - l.rect.h) / self.scale).max(0.0);
-                        let v = self.scrolls.entry(l.id).or_insert(0.0);
-                        *v = (*v + dy).clamp(0.0, max);
+                        let smooth = l.smooth_wheel && matches!(e, Event::WheelNotch { .. })
+                            && !self.drag.is_some_and(|d| d.list == l.id);
+                        self.wheel_scroll(l.id, dy, max, smooth);
                     }
                 }
                 // 横のホイール: ポインターの下のコードの欄（折り返さない欄）を横にスクロールする。右の端は描く時に寄せる

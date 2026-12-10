@@ -1948,6 +1948,52 @@ ui.list(100, 28.0).separators(false).show(|ui, i| {
 });
 ```
 
+### `pub fn alternate_row_color(self, color: Color) -> Self`
+
+Fills every second row, starting with the second row, with `color`.
+Selection and keyboard focus still take precedence. High contrast ignores the custom color.
+
+```
+let stripe = if ui.dark() { kargui::rgb(0x26292d) } else { kargui::rgb(0xf3f3f3) };
+ui.list(100, 28.0).alternate_row_color(stripe).separators(false).show(|ui, i| {
+    ui.label(format!("Row {i}"));
+});
+```
+
+### `pub fn scrollbar_track(self, color: Color) -> Self`
+
+Shows an opaque track of the given color behind the thumb when the list needs a scrollbar.
+Uses the theme's field and separator colors in high contrast.
+
+```
+ui.list(100, 28.0).scrollbar_track(kargui::rgb(0xf1f1f1)).show(|ui, i| {
+    ui.label(format!("Row {i}"));
+});
+```
+
+### `pub fn scrollbar_arrows(self, on: bool) -> Self`
+
+Adds clickable up and down arrows to the ends of a [`List::scrollbar_track`].
+Each press moves by one row. The arrows are hidden when the scrollbar has too little room.
+
+```
+ui.list(100, 26.0).scrollbar_track(kargui::rgb(0xf2f2f2)).scrollbar_arrows(true).show(|ui, i| {
+    ui.label(format!("Row {i}"));
+});
+```
+
+### `pub fn smooth_wheel(self, on: bool) -> Self`
+
+Animates ordinary Windows wheel notches over a short interval instead of jumping.
+Off by default. Fine wheel input, thumb drags, keyboard navigation and reduced motion
+remain immediate.
+
+```
+ui.list(100, 28.0).smooth_wheel(true).show(|ui, i| {
+    ui.label(format!("Row {i}"));
+});
+```
+
 ### `pub fn scroll_to(mut self, offset: f32) -> Self`
 
 Scrolls so that the content starts `offset` logical pixels above the top of the list.

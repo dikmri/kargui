@@ -83,6 +83,9 @@ impl Runtime {
         let had_input = !events.is_empty();
         if had_input {
             self.cx.handle(events);
+        }
+        self.cx.advance_wheel_scrolls();
+        if had_input {
             let mut tree = Tree::new(ROOT, self.cx.scale);
             self.view_pass(view, &mut tree);
             self.cx.end_input();
@@ -121,6 +124,7 @@ impl Runtime {
         }
         // 描いた時に頼まれたフレーム（外の絵の面の描く場所が変わった）
         want |= std::mem::take(&mut self.cx.want_frame);
+        want |= self.cx.wheel_scrolls_need_frame();
         // このフレームで使われなかった動き（部品が消えた・アプリが呼ばなくなった）を捨てる
         let frame = self.cx.frame_no;
         self.cx.anims.retain(|_, a| a.seen == frame);

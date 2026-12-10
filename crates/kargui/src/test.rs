@@ -5957,6 +5957,281 @@ mod tests {
     }
 
     #[test]
+    fn list_alternate_row_color_scrolls_with_each_row_and_respects_selection_and_contrast() {
+        const STRIPE: u32 = 0xc5d5e5;
+
+        #[derive(Default)]
+        struct StripedList {
+            selected: Option<usize>,
+        }
+
+        impl App for StripedList {
+            fn view(&mut self, ui: &mut Ui) {
+                ui.set_padding(0.0, 0.0);
+                ui.list(100, 24.0).grow().alternate_row_color(crate::rgb(STRIPE))
+                    .separators(false).selection(&mut self.selected).show(|ui, i| {
+                        ui.label(format!("Entry {i}"));
+                    });
+            }
+        }
+
+        let (w, height) = (240, 128);
+        let mut h = Harness::with_size(StripedList::default(), w as f32, height as f32, 1.0);
+        let rgb24 = |c: crate::Color| {
+            let byte = |i: usize| (255.0 * c[i]).round() as u32;
+            byte(0) << 16 | byte(1) << 8 | byte(2)
+        };
+        let plain = rgb24(h.rt.cx.theme.background);
+        let selected = rgb24(h.rt.cx.theme.selected);
+        let color = |h: &mut Harness<StripedList>, i| {
+            let bounds = h.find(&format!("Entry {i}")).unwrap();
+            h.render().rgb(120, (bounds.y + bounds.h / 2.0) as u32)
+        };
+
+        assert_eq!(color(&mut h, 0), plain);
+        assert_eq!(color(&mut h, 1), STRIPE);
+        h.app_mut().selected = Some(1);
+        h.frame();
+        assert_eq!(color(&mut h, 1), selected);
+        h.app_mut().selected = None;
+        h.frame();
+
+        let mut pixels = vec![0; (w * height) as usize];
+        let mut summary = crate::damage::Summary::default();
+        let mut check_redraw = |h: &mut Harness<StripedList>| {
+            let cx = &h.rt.cx;
+            let out = crate::cpu_frame::draw(&mut pixels, w, height, &h.rt.draw, &cx.text.atlas, cx.theme.background, &summary, false);
+            summary = out.summary;
+            assert!(pixels == h.render().pixels, "dirty redraw must move the stripes with the rows");
+        };
+        check_redraw(&mut h);
+        h.scroll("Entry 0", 79.0);
+        assert!(h.find("Entry 0").is_none());
+        check_redraw(&mut h);
+        assert_eq!(color(&mut h, 4), plain);
+        assert_eq!(color(&mut h, 5), STRIPE);
+        h.set_high_contrast(true);
+        let contrast_background = rgb24(h.rt.cx.theme.background);
+        assert_eq!(color(&mut h, 5), contrast_background);
+        h.set_high_contrast(false);
+        assert_eq!(color(&mut h, 5), STRIPE);
+    }
+
+    struct WheelList {
+        count: usize,
+        track: bool,
+        arrows: bool,
+        reset: bool,
+        offset: f32,
+    }
+
+    impl App for WheelList {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.set_padding(0.0, 0.0);
+            let mut list = ui.list(self.count, 24.0).grow().smooth_wheel(true)
+                .alternate_row_color(crate::rgb(0xf3f3f3));
+            if self.track {
+                list = list.scrollbar_track(crate::rgb(0xc6cbd2));
+            }
+            list = list.scrollbar_arrows(self.arrows);
+            if self.reset {
+                list = list.scroll_to(0.0);
+            }
+            self.offset = list.scroll_offset();
+            list.show(|ui, i| { ui.label(format!("Entry {i}")); });
+        }
+    }
+
+    fn wheel_list(scale: f32, track: bool) -> Harness<WheelList> {
+        Harness::with_size(WheelList { count: 100, track, arrows: false, reset: false, offset: 0.0 }, 320.0, 160.0, scale)
+    }
+
+    fn wheel_notch(h: &mut Harness<WheelList>, dy: f32) {
+        h.send(vec![Event::WheelNotch { x: 60.0, y: 70.0, dy }]);
+    }
+
+    #[test]
+    fn smooth_wheel_accumulates_notches_stops_at_edges_and_keeps_fine_input_direct() {
+        use std::time::Duration;
+        let mut h = wheel_list(1.0, false);
+        h.reduce_motion(false);
+        wheel_notch(&mut h, 96.0);
+        let first = h.app().offset;
+        assert!(first > 0.0 && first < 96.0);
+        h.wait(Duration::from_millis(32));
+        assert!(h.app().offset > first && h.app().offset < 96.0);
+        let before_second = h.app().offset;
+        wheel_notch(&mut h, 96.0);
+        assert!(h.app().offset > before_second && h.app().offset < 192.0);
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, 192.0);
+        assert!(!h.rt.frame(&mut h.app, Vec::new()).want_frame);
+
+        wheel_notch(&mut h, 96.0);
+        let at = h.app().offset;
+        h.send(vec![Event::Wheel { x: 60.0, y: 70.0, dy: 24.0 }]);
+        assert_eq!(h.app().offset, at + 24.0);
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, at + 24.0);
+
+        wheel_notch(&mut h, 96.0);
+        let before_reverse = h.app().offset;
+        wheel_notch(&mut h, -96.0);
+        assert!(h.app().offset < before_reverse);
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, before_reverse - 96.0);
+        wheel_notch(&mut h, -1000.0);
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, 0.0);
+        wheel_notch(&mut h, -96.0);
+        assert!(!h.rt.frame(&mut h.app, Vec::new()).want_frame);
+    }
+
+    #[test]
+    fn smooth_wheel_allows_immediate_scroll_reset_drag_and_reduced_motion() {
+        use std::time::Duration;
+        let mut h = wheel_list(1.0, true);
+        wheel_notch(&mut h, 96.0);
+        assert_eq!(h.app().offset, 96.0, "reduced motion moves immediately");
+        h.reduce_motion(false);
+        wheel_notch(&mut h, 96.0);
+        h.reduce_motion(true);
+        assert_eq!(h.app().offset, 192.0, "turning on reduced motion finishes the pending move");
+        h.reduce_motion(false);
+        wheel_notch(&mut h, 96.0);
+        h.app_mut().reset = true;
+        h.frame();
+        h.app_mut().reset = false;
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, 0.0, "programmatic reset cancels pending wheel travel");
+
+        wheel_notch(&mut h, 96.0);
+        let thumb = h.rt.cx.prev.lists[0].thumb.unwrap();
+        let (x, y) = (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+        h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }]);
+        h.send(vec![Event::PointerMove { x, y: y + 60.0 }]);
+        let dragged_to = h.app().offset;
+        assert!(dragged_to > 100.0);
+        h.send(vec![Event::PointerUp { x, y: y + 60.0 }]);
+        h.wait(Duration::from_millis(130));
+        assert_eq!(h.app().offset, dragged_to);
+    }
+
+    #[test]
+    fn scrollbar_track_is_stationary_in_dirty_redraw_at_each_scale() {
+        use std::time::Duration;
+        for scale in [1.0, 1.5] {
+            let mut h = wheel_list(scale, true);
+            h.reduce_motion(false);
+            let (w, height) = (h.rt.cx.width as i32, h.rt.cx.height as i32);
+            let mut pixels = vec![0; (w * height) as usize];
+            let mut summary = crate::damage::Summary::default();
+            let check = |h: &mut Harness<WheelList>, pixels: &mut [u32], summary: &mut crate::damage::Summary| {
+                let cx = &h.rt.cx;
+                *summary = crate::cpu_frame::draw(pixels, w, height, &h.rt.draw, &cx.text.atlas, cx.theme.background, summary, false).summary;
+                assert!(pixels == h.render().pixels.as_slice(), "dirty redraw at {scale}× must match a full draw");
+            };
+            check(&mut h, &mut pixels, &mut summary);
+            assert_eq!(h.render().rgb(w as u32 - 2, height as u32 - 2), 0xc6cbd2);
+            wheel_notch(&mut h, 96.0);
+            for _ in 0..7 {
+                h.wait(Duration::from_millis(16));
+                check(&mut h, &mut pixels, &mut summary);
+            }
+            // The colored track doesn't change its hit region: below the thumb is still Page Down.
+            let (x, y) = (w as f32 - 2.0, height as f32 - 2.0);
+            h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }, Event::PointerUp { x, y }]);
+            assert_eq!(h.app().offset, 256.0);
+            h.set_high_contrast(true);
+            assert_ne!(h.render().rgb(w as u32 - 2, height as u32 - 2), 0xc6cbd2);
+            h.set_high_contrast(false);
+            h.app_mut().count = 1;
+            h.frame();
+            assert_ne!(h.render().rgb(w as u32 - 2, height as u32 - 2), 0xc6cbd2, "no track if the content fits");
+        }
+    }
+
+    #[test]
+    fn scrollbar_arrows_scroll_one_row_and_leave_room_for_drag_and_pages() {
+        for scale in [1.0, 1.5] {
+            let mut h = wheel_list(scale, true);
+            h.app_mut().arrows = true;
+            h.frame();
+            let info = h.rt.cx.prev.lists[0].clone();
+            let arrows = info.arrows.unwrap();
+            let thumb = info.thumb.unwrap();
+            let x = thumb.x + thumb.w / 2.0;
+            let y_up = (info.rect.y + arrows.lane_start) / 2.0;
+            let y_down = (arrows.lane_end + info.rect.bottom()) / 2.0;
+            let y_page = (thumb.bottom() + arrows.lane_end) / 2.0;
+            let click = |h: &mut Harness<WheelList>, y| {
+                h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }, Event::PointerUp { x, y }]);
+            };
+
+            let before = h.render();
+            click(&mut h, y_up);
+            assert_eq!(h.app().offset, 0.0);
+            click(&mut h, y_down);
+            assert_eq!(h.app().offset, 24.0);
+            click(&mut h, y_up);
+            assert_eq!(h.app().offset, 0.0);
+            click(&mut h, y_page);
+            assert_eq!(h.app().offset, 160.0);
+
+            let (w, height) = (h.rt.cx.width as i32, h.rt.cx.height as i32);
+            let mut pixels = vec![0; (w * height) as usize];
+            let mut summary = crate::damage::Summary::default();
+            let redraw = |h: &mut Harness<WheelList>, pixels: &mut [u32], summary: &mut crate::damage::Summary| {
+                let cx = &h.rt.cx;
+                *summary = crate::cpu_frame::draw(pixels, w, height, &h.rt.draw, &cx.text.atlas, cx.theme.background, summary, false).summary;
+                assert!(pixels == h.render().pixels.as_slice());
+            };
+            redraw(&mut h, &mut pixels, &mut summary);
+            let thumb = h.rt.cx.prev.lists[0].thumb.unwrap();
+            let y = thumb.y + thumb.h / 2.0;
+            h.send(vec![Event::PointerDown { x, y, shift: false, count: 1 }]);
+            h.send(vec![Event::PointerMove { x, y: y_down }, Event::PointerUp { x, y: y_down }]);
+            assert_eq!(h.app().offset, 2240.0);
+            assert_eq!(h.rt.cx.prev.lists[0].thumb.unwrap().bottom(), arrows.lane_end);
+            redraw(&mut h, &mut pixels, &mut summary);
+            click(&mut h, y_down);
+            assert_eq!(h.app().offset, 2240.0);
+            // The lower cap stays identical at the top and bottom of the list.
+            let after = h.render();
+            let gutter = h.rt.cx.prev.lists[0].bar.unwrap().x.round() as u32;
+            for y in arrows.lane_end as u32..height as u32 {
+                for x in gutter..w as u32 {
+                    assert_eq!(before.rgb(x, y), after.rgb(x, y));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scrollbar_arrows_are_hidden_without_a_track_or_enough_height() {
+        let mut h = wheel_list(1.0, false);
+        h.app_mut().arrows = true;
+        h.frame();
+        assert!(h.rt.cx.prev.lists[0].arrows.is_none());
+
+        let mut h = Harness::with_size(WheelList { count: 100, track: true, arrows: true, reset: false, offset: 0.0 }, 320.0, 50.0, 1.0);
+        assert!(h.rt.cx.prev.lists[0].thumb.is_some());
+        let short_with_arrows = h.render();
+        h.app_mut().arrows = false;
+        h.frame();
+        assert!(h.render().pixels == short_with_arrows.pixels);
+
+        let mut h = wheel_list(1.0, true);
+        h.app_mut().arrows = true;
+        h.app_mut().count = 1;
+        h.frame();
+        let fits_with_arrows = h.render();
+        h.app_mut().arrows = false;
+        h.frame();
+        assert!(h.render().pixels == fits_with_arrows.pixels);
+    }
+
+    #[test]
     fn high_contrast_follows_the_system_and_uses_its_palette() {
         let mut h = Harness::new(Contrast::default());
         assert!(!h.app().seen);
