@@ -4,7 +4,7 @@ use crate::geom::{Color, IRect, Rect};
 use crate::paint::DrawList;
 use crate::text::{Block, FontId, GLYPH_CHUNK, Laid, Placed, TextStyle};
 use crate::ime::ImeField;
-use crate::ui::context::{Context, Hit, ListInfo, OverlayInfo, Prev};
+use crate::ui::context::{Context, Hit, ListInfo, OverlayInfo, Prev, ScrollbarArrows};
 use crate::ui::edit;
 use crate::ui::layout::{self, Dir, Size};
 use crate::ui::dock::{DockGeom, GroupGeom};
@@ -461,6 +461,9 @@ struct Painter<'a> {
     cx: &'a mut Context,
     d: &'a mut DrawList,
     prev: Prev,
+    // ふつうの枠にだけ使う、画素に直した窓ごとの指定
+    border_width: Option<f32>,
+    corner_radius: Option<f32>,
     /// 今の切り取り範囲（当たり判定の範囲を切るため）
     clip: Rect,
     /// 今描いている一覧の行（一覧の id と行の範囲）
@@ -479,7 +482,12 @@ pub(crate) fn paint(tree: &Tree, cx: &mut Context, d: &mut DrawList) -> Vec<Over
     cx.preedit_rect = None;
     cx.input_rect = None;
     cx.ime_field = None;
-    let mut p = Painter { cx, d, prev: Prev::default(), clip: window.to_rect(), row: None, scroller: None, toolbar: false };
+    let (border_width, corner_radius) = if cx.high_contrast {
+        (None, None)
+    } else {
+        (cx.appearance.border_width.map(|w| px(cx, w)), cx.appearance.corner_radius.map(|r| px(cx, r)))
+    };
+    let mut p = Painter { cx, d, prev: Prev::default(), border_width, corner_radius, clip: window.to_rect(), row: None, scroller: None, toolbar: false };
     p.node(tree, 0);
     for o in &tree.overlays {
         p.overlay(tree, o);
@@ -521,6 +529,15 @@ impl Painter<'_> {
 
     fn line(&self) -> f32 {
         self.cx.scale.max(1.0).round()
+    }
+
+    fn frame_width(&self, open: bool) -> f32 {
+        // 開いている入力欄の主の色の線は、ふだんの枠が無くても残す
+        self.border_width.filter(|&w| !open || w > 0.0).unwrap_or_else(|| self.line())
+    }
+
+    fn frame_radius(&self, default: f32) -> f32 {
+        self.corner_radius.unwrap_or_else(|| self.px(default))
     }
 
     fn hit(&mut self, tree: &Tree, i: usize, focusable: bool, text_input: bool) {
@@ -998,11 +1015,11 @@ impl Painter<'_> {
                 // 影（少し下にずらした薄い黒）と背景の箱。下の部品へ押すのが抜けないように、範囲全体を押せない当たりに
                 // 入れ、先に描いた一覧・スクロールの棒・右クリックの範囲を、この範囲では隠す
                 let t = self.cx.theme.clone();
-                let (radius, sh) = (self.px(6.0), self.px(3.0));
+                let (radius, sh) = (self.frame_radius(6.0), self.px(3.0));
                 if !self.cx.high_contrast {
                     self.d.fill(Rect::new(r.x - sh, r.y, r.w + 2.0 * sh, r.h + 2.0 * sh), [0.0, 0.0, 0.0, 0.10], radius + sh);
                 }
-                self.d.boxed(r, t.background, t.border, line, radius);
+                self.d.boxed(r, t.background, t.border, self.frame_width(false), radius);
                 if let Some(c) = intersect(r, self.clip) {
                     self.prev.occluders.push((c, self.prev.hits.len()));
                     self.prev.hits.push(Hit { id, rect: c, slop: c, focusable: false, text_input: false, arrows: false, vertical: false, enabled: false, drags: false, link: false });
@@ -1095,7 +1112,7 @@ impl Painter<'_> {
                 }
             }
             Kind::Button { text, primary, small, icon } => {
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
@@ -1123,7 +1140,7 @@ impl Painter<'_> {
                         self.d.fill(r, state_bg, radius);
                     }
                 } else {
-                    self.d.boxed(r, state_bg, t.border, line, radius);
+                    self.d.boxed(r, state_bg, t.border, self.frame_width(false), radius);
                 }
                 let st = style(self.cx, if *small { TextKind::Small } else { TextKind::Body }, *primary);
                 let laid = self.cx.text.layout(text, st, None);
@@ -1187,7 +1204,7 @@ impl Painter<'_> {
             Kind::Dropdown { text, open, .. } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let bg = if off {
                     t.button
@@ -1198,7 +1215,7 @@ impl Painter<'_> {
                 } else {
                     t.button
                 };
-                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, line, radius);
+                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, self.frame_width(*open), radius);
                 let color = if off { t.done_text } else { t.text };
                 let pad = self.px(sz::INPUT_PAD);
                 text_mid(self.d, self.cx, text, style(self.cx, TextKind::Body, false), r.x + pad, r, color);
@@ -1229,7 +1246,7 @@ impl Painter<'_> {
             Kind::MenuButton { text, open, icon } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let bg = if off {
                     t.button
@@ -1241,7 +1258,7 @@ impl Painter<'_> {
                     t.button
                 };
                 if !self.toolbar {
-                    self.d.boxed(r, bg, t.border, line, radius);
+                    self.d.boxed(r, bg, t.border, self.frame_width(false), radius);
                 } else if !off && (*open || self.cx.pressed == Some(id) || self.cx.hover == Some(id)) {
                     self.d.fill(r, bg, radius);
                 }
@@ -1366,7 +1383,7 @@ impl Painter<'_> {
                 let picture = if matches!(tree.info[i].kind, Kind::TimeField { .. }) { Icon::Clock } else { Icon::Calendar };
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let bg = if off {
                     t.button
@@ -1375,7 +1392,7 @@ impl Painter<'_> {
                 } else {
                     t.field
                 };
-                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, line, radius);
+                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, self.frame_width(*open), radius);
                 let color = if off { t.done_text } else if *empty { t.weak_text } else { t.text };
                 let pad = self.px(sz::INPUT_PAD);
                 text_mid(self.d, self.cx, text, style(self.cx, TextKind::Body, false), r.x + pad, r, color);
@@ -1386,7 +1403,7 @@ impl Painter<'_> {
             Kind::ColorField { color, text, open } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let bg = if off {
                     t.button
@@ -1395,7 +1412,7 @@ impl Painter<'_> {
                 } else {
                     t.field
                 };
-                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, line, radius);
+                self.d.boxed(r, bg, if *open { t.accent } else { t.border }, self.frame_width(*open), radius);
                 let pad = self.px(sz::INPUT_PAD);
                 let s = self.px(18.0);
                 let sw = Rect::new(r.x + pad, (r.y + (r.h - s) / 2.0).round(), s, s);
@@ -1647,7 +1664,7 @@ impl Painter<'_> {
                 self.prev.menubar.push(id);
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(4.0);
+                let radius = self.frame_radius(4.0);
                 let bg = if !off && (*open || self.cx.pressed == Some(id)) {
                     Some(t.button_pressed)
                 } else if !off && self.cx.hover == Some(id) {
@@ -1664,7 +1681,7 @@ impl Painter<'_> {
             Kind::MenuItem { text, shortcut, icon, mark, submenu, open, gutter } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(4.0);
+                let radius = self.frame_radius(4.0);
                 let hot = !off && (self.cx.hover == Some(id) || (self.cx.focus_visible && self.cx.focus == Some(id)));
                 let bg = if *open {
                     Some(t.selected)
@@ -1742,7 +1759,7 @@ impl Painter<'_> {
             }
             Kind::Card { .. } => {
                 let t = self.cx.theme.clone();
-                self.d.boxed(r, t.background, t.border, line, self.px(8.0));
+                self.d.boxed(r, t.background, t.border, self.frame_width(false), self.frame_radius(8.0));
                 for &c in &tree.layout[i].children {
                     self.node(tree, c);
                 }
@@ -1777,7 +1794,7 @@ impl Painter<'_> {
             Kind::ToggleButton { on, text, icon } => {
                 let t = self.cx.theme.clone();
                 let off = tree.info[i].disabled;
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let (bg, border, color) = if off {
                     (t.button, t.border, t.done_text)
@@ -1791,7 +1808,7 @@ impl Painter<'_> {
                     (t.button, t.border, t.text)
                 };
                 if !self.toolbar {
-                    self.d.boxed(r, bg, border, line, radius);
+                    self.d.boxed(r, bg, border, self.frame_width(false), radius);
                 } else if !off && (*on || self.cx.pressed == Some(id) || self.cx.hover == Some(id)) {
                     self.d.fill(r, bg, radius);
                 }
@@ -1820,7 +1837,7 @@ impl Painter<'_> {
                 let t = self.cx.theme.clone();
                 let b = self.px(sz::BOX);
                 let bx = Rect::new(r.x, (r.y + (r.h - b) / 2.0).round(), b, b);
-                let radius = self.px(3.0);
+                let radius = self.frame_radius(3.0);
                 if self.cx.focus_visible && self.cx.focus == Some(id) {
                     let w = self.px(2.0);
                     self.d.fill(bx.inset(-2.0 * w), t.accent, radius + 2.0 * w);
@@ -1834,7 +1851,7 @@ impl Painter<'_> {
                     self.icon(mark, (bx.x + (bx.w - m) / 2.0).round(), (bx.y + (bx.h - m) / 2.0).round(), m, t.on_accent);
                 } else {
                     let border = if !off && self.cx.hover == Some(id) { t.accent } else { t.border };
-                    self.d.boxed(bx, t.field, border, line, radius);
+                    self.d.boxed(bx, t.field, border, self.frame_width(false), radius);
                 }
                 if !text.is_empty() {
                     let st = style(self.cx, TextKind::Body, false);
@@ -1875,7 +1892,7 @@ impl Painter<'_> {
             }
             Kind::Segment { text, selected, .. } => {
                 let t = self.cx.theme.clone();
-                let radius = self.px(sz::RADIUS);
+                let radius = self.frame_radius(sz::RADIUS);
                 self.focus_ring(tree, i, radius);
                 let (bg, border, color) = if tree.info[i].disabled {
                     (if *selected { t.separator } else { t.button }, t.border, t.done_text)
@@ -1886,7 +1903,7 @@ impl Painter<'_> {
                 } else {
                     (t.button, t.border, t.text)
                 };
-                self.d.boxed(r, bg, border, line, radius);
+                self.d.boxed(r, bg, border, self.frame_width(false), radius);
                 let laid = self.cx.text.layout(text, style(self.cx, TextKind::Body, *selected), None);
                 put(self.d, &laid, (r.x + (r.w - laid.width) / 2.0).round(), (r.y + (r.h - laid.height) / 2.0).round(), color);
                 self.hit(tree, i, true, false);
@@ -1894,7 +1911,7 @@ impl Painter<'_> {
             Kind::TextInput { value, hint, password, .. } => self.text_input(tree, i, value, hint, *password),
             Kind::TextArea { value, hint, font, code: Some(code), .. } => self.code_area(tree, i, value, hint, *font, code),
             Kind::TextArea { value, hint, font, .. } => self.text_area(tree, i, value, hint, *font),
-            Kind::List { count, separators, .. } => self.list(tree, i, *count, *separators),
+            Kind::List { .. } => self.list(tree, i),
             Kind::Scroll => self.scroll_area(tree, i),
             Kind::Slider { value, min, max, .. } => {
                 let t = self.cx.theme.clone();
@@ -1929,13 +1946,12 @@ impl Painter<'_> {
     fn overlay(&mut self, tree: &Tree, o: &Overlay) {
         let r = tree.layout[o.idx].rect;
         let t = self.cx.theme.clone();
-        let line = self.line();
         let window = Rect::new(0.0, 0.0, self.cx.width, self.cx.height);
         let start = self.prev.focus_order.len();
         let block = |p: &mut Self, rect: Rect| {
             p.prev.hits.push(Hit { id: o.id, rect, slop: rect, focusable: false, text_input: false, arrows: false, vertical: false, enabled: false, drags: false, link: false })
         };
-        let radius = self.px(if o.kind == OverlayKind::Tooltip { 4.0 } else { 8.0 });
+        let radius = self.frame_radius(if o.kind == OverlayKind::Tooltip { 4.0 } else { 8.0 });
         if o.kind == OverlayKind::Dialog {
             // kargui が描く題の帯は暗くせず押せるままにする（OS が描く題の帯と同じく、窓を動かす・閉じるに使える）
             let below = self.prev.title_bar.map_or(window, |b| Rect::new(0.0, b.bottom(), window.w, (window.h - b.bottom()).max(0.0)));
@@ -1951,7 +1967,7 @@ impl Painter<'_> {
             block(self, r);
         }
         let bg = if o.kind == OverlayKind::Tooltip { t.button } else { t.background };
-        self.d.boxed(r, bg, t.border, line, radius);
+        self.d.boxed(r, bg, t.border, self.frame_width(false), radius);
         for &c in &tree.layout[o.idx].children {
             self.node(tree, c);
         }
@@ -1981,14 +1997,18 @@ impl Painter<'_> {
             return (None, None);
         }
         let w = self.px(sz::SCROLLBAR_W);
-        let h = (r.h * r.h / content_h).max(self.px(24.0)).min(r.h);
-        let y = r.y + (offset / (content_h - r.h)).clamp(0.0, 1.0) * (r.h - h);
-        let x = r.right() - w - self.px(3.0);
-        let thumb = Rect::new(x, y, w, h);
+        let thumb = self.scrollbar_thumb(Rect::new(r.right() - w - self.px(3.0), r.y, w, r.h), r.h, content_h, offset);
+        let x = thumb.x;
         // 押せる範囲は、つまみの左に余白、右は部品の右の端からさらに余白（端のすぐ外を押しても棒に当たる）
         let slop = self.px(sz::SCROLLBAR_SLOP);
         let bar = Rect::new(x - slop, r.y, r.right() - x + 2.0 * slop, r.h);
         (Some(thumb), Some(bar))
+    }
+
+    fn scrollbar_thumb(&self, lane: Rect, view_h: f32, content_h: f32, offset: f32) -> Rect {
+        let h = (lane.h * view_h / content_h).max(self.px(24.0)).min(lane.h);
+        let y = lane.y + (offset / (content_h - view_h)).clamp(0.0, 1.0) * (lane.h - h);
+        Rect::new(lane.x, y, lane.w, h)
     }
 
     /// つまみを描く。ポインターが棒の上にある時とつかんでいる間は濃くする（つかめることが見て分かるように）
@@ -2017,7 +2037,7 @@ impl Painter<'_> {
         // 中の一覧より先に入れる（ホイールと棒は、後に入れた内側の物から探す）
         let (thumb, bar) = self.scrollbar_geometry(r, l.content, l.offset);
         let k = self.prev.lists.len();
-        self.prev.lists.push(ListInfo { id, rect: r, content_h: l.content, thumb, bar, order: 0 });
+        self.prev.lists.push(ListInfo { id, rect: r, content_h: l.content, thumb, bar, arrows: None, order: 0, smooth_wheel: false });
         self.d.push_scroll(IRect::covering(r), id.0, l.offset as i32);
         let outer = (self.clip, self.scroller);
         self.clip = intersect(r, outer.0).unwrap_or(Rect::new(r.x, r.y, 0.0, 0.0));
@@ -2038,6 +2058,13 @@ impl Painter<'_> {
         }
     }
 
+    fn text_frame(&mut self, r: Rect, off: bool, focused: bool) {
+        let t = &self.cx.theme;
+        // 入力中の主の色の枠は、ふだんの枠の太さとは別に保つ
+        let width = if focused { 2.0 * self.line() } else { self.frame_width(false) };
+        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, width, self.frame_radius(sz::RADIUS));
+    }
+
     fn text_input(&mut self, tree: &Tree, i: usize, value: &str, hint: &str, password: bool) {
         self.text_input_with(tree, i, value, hint, password, 0.0);
     }
@@ -2050,8 +2077,7 @@ impl Painter<'_> {
         let line = self.line();
         let focused = self.cx.focus == Some(id);
         let off = tree.info[i].disabled;
-        let radius = self.px(sz::RADIUS);
-        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        self.text_frame(r, off, focused);
         let pad = self.px(sz::INPUT_PAD);
         let inner = Rect::new(r.x + pad, r.y, (r.w - 2.0 * pad - reserve).max(0.0), r.h);
         // 書体は入力欄が決めた物（数の入力欄は窓の書体）
@@ -2167,8 +2193,7 @@ impl Painter<'_> {
         let line = self.line();
         let focused = self.cx.focus == Some(id);
         let off = tree.info[i].disabled;
-        let radius = self.px(sz::RADIUS);
-        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        self.text_frame(r, off, focused);
         let (pad_x, pad_y) = (self.px(sz::INPUT_PAD), self.px(sz::AREA_PAD_Y));
         let gutter = self.px(SCROLL_GUTTER);
         // 文字を並べる範囲（右にスクロールの棒の分をいつも空け、幅が揺れないようにする）
@@ -2263,7 +2288,7 @@ impl Painter<'_> {
         self.d.pop_clip();
         // ホイールとスクロールの棒（一覧と同じ仕組み。cx.scrolls を動かす）
         let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset);
-        self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, order: self.prev.hits.len() });
+        self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, arrows: None, order: self.prev.hits.len(), smooth_wheel: false });
         if let Some(th) = thumb {
             self.draw_thumb(id, th);
         }
@@ -2282,8 +2307,7 @@ impl Painter<'_> {
         let focused = self.cx.focus == Some(id);
         let off = tree.info[i].disabled;
         let hc = self.cx.high_contrast;
-        let radius = self.px(sz::RADIUS);
-        self.d.boxed(r, if off { t.button } else { t.field }, if focused { t.accent } else { t.border }, if focused { 2.0 * line } else { line }, radius);
+        self.text_frame(r, off, focused);
         let (pad_x, pad_y) = (self.px(sz::INPUT_PAD), self.px(sz::AREA_PAD_Y));
         let bar_w = self.px(SCROLL_GUTTER);
         let view = Rect::new(r.x + line, r.y + line, (r.w - 2.0 * line).max(0.0), (r.h - 2.0 * line).max(0.0));
@@ -2435,7 +2459,7 @@ impl Painter<'_> {
         self.d.pop_clip();
         self.d.pop_clip();
         let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset);
-        self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, order: self.prev.hits.len() });
+        self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, arrows: None, order: self.prev.hits.len(), smooth_wheel: false });
         if let Some(th) = thumb {
             self.draw_thumb(id, th);
         }
@@ -2445,23 +2469,54 @@ impl Painter<'_> {
         self.hit(tree, i, true, true);
     }
 
-    fn list(&mut self, tree: &Tree, i: usize, count: usize, separators: bool) {
+    fn list(&mut self, tree: &Tree, i: usize) {
+        let Kind::List { count, separators, alternate_row_color, scrollbar_track, scrollbar_arrows, smooth_wheel, .. } = tree.info[i].kind else {
+            unreachable!();
+        };
         let r = tree.layout[i].rect;
         let id = tree.info[i].id;
         let l = &tree.layout[i];
         let content_h = count as f32 * l.row_h;
         let line = self.line();
         let sep = self.cx.theme.separator;
-        let (thumb, bar) = self.scrollbar_geometry(r, content_h, l.offset);
+        let (mut thumb, bar) = self.scrollbar_geometry(r, content_h, l.offset);
+        let track = scrollbar_track.zip(bar).and_then(|(color, bar)| {
+            let track = Rect::new(bar.x, r.y, r.right() - bar.x, r.h).snapped();
+            // 狭い一覧で行の見える幅がなくなるなら、従来どおりつまみだけを重ねる
+            (track.x > r.x.round() && track.w > 0.0 && track.h > 0.0).then_some((track, color))
+        });
+        let arrows = track.filter(|_| scrollbar_arrows).and_then(|(track, _)| {
+            let end_h = track.w;
+            // 矢印を入れても、つまみの最小の高さと移動できる余白を残す
+            (track.h >= 2.0 * end_h + self.px(32.0)).then_some(ScrollbarArrows {
+                lane_start: track.y + end_h,
+                lane_end: track.bottom() - end_h,
+                row_h: l.row_h,
+            })
+        });
+        if let (Some(a), Some(t)) = (arrows, &mut thumb) {
+            let lane = Rect::new(t.x, a.lane_start, t.w, a.lane_end - a.lane_start);
+            *t = self.scrollbar_thumb(lane, r.h, content_h, l.offset);
+        }
         let k = self.prev.lists.len();
-        self.prev.lists.push(ListInfo { id, rect: r, content_h, thumb, bar, order: 0 });
-        self.d.push_scroll(IRect::covering(r), id.0, l.offset as i32);
+        self.prev.lists.push(ListInfo { id, rect: r, content_h, thumb, bar, arrows, order: 0, smooth_wheel });
+        let mut viewport = IRect::covering(r);
+        if let Some((track, _)) = track {
+            // 右の溝は行と一緒に描いたり、スクロールの画素コピーで動かしたりしない
+            viewport.w = track.x as i32 - viewport.x;
+        }
+        self.d.push_scroll(viewport, id.0, l.offset as i32);
         let outer = self.clip;
         self.clip = intersect(r, outer).unwrap_or(Rect::new(r.x, r.y, 0.0, 0.0));
+        let alternate_row_color = alternate_row_color.filter(|_| !self.cx.high_contrast);
         for &c in &l.children {
-            let row = tree.layout[c].rect;
+            let layout = &tree.layout[c];
+            let row = layout.rect;
+            if let Some(color) = alternate_row_color && layout.row_index % 2 == 1 {
+                self.d.fill(row, color, 0.0);
+            }
             if separators {
-                let inset = tree.layout[c].pad.0;
+                let inset = layout.pad.0;
                 self.d.fill(Rect::new(row.x + inset, row.bottom() - line, (row.w - 2.0 * inset).max(0.0), line), sep, 0.0);
             }
             self.row = Some((id, row));
@@ -2472,6 +2527,28 @@ impl Painter<'_> {
         self.prev.lists[k].order = self.prev.hits.len();
         self.clip = outer;
         self.d.pop_clip();
+        if let Some((track, mut color)) = track {
+            if self.cx.high_contrast {
+                color = self.cx.theme.field;
+            }
+            color[3] = 1.0;
+            self.d.fill(track, color, 0.0);
+            if self.cx.high_contrast {
+                // つまみには文字色を使うので、区切りの色は溝の縁だけに使う
+                let mut color = sep;
+                color[3] = 1.0;
+                self.d.fill(Rect::new(track.x, track.y, line, track.h), color, 0.0);
+            }
+            if let Some(a) = arrows {
+                let size = self.px(14.0).min(track.w);
+                let x = (track.x + (track.w - size) / 2.0).round();
+                let color = if self.cx.high_contrast { self.cx.theme.text } else { self.cx.theme.weak_text };
+                let top_y = ((track.y + a.lane_start - size) / 2.0).round();
+                let bottom_y = ((a.lane_end + track.bottom() - size) / 2.0).round();
+                self.icon(Icon::ChevronUp, x, top_y, size, color);
+                self.icon(Icon::ChevronDown, x, bottom_y, size, color);
+            }
+        }
         // スクロールの位置を示す細い棒（中身が一覧より高いときだけ）
         if let Some(t) = thumb {
             self.draw_thumb(id, t);

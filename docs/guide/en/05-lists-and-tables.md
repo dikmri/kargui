@@ -1,5 +1,5 @@
-<!-- source: ja/05-lists-and-tables.md fnv=7e6ceb7bbcdd28ef -->
-<!-- covers: Ui::list List::show List::show_keyed List::selection Ui::fill List::grow List::separators List::scroll_to List::scroll_offset Label::right sig=3b692e2a30af5317 -->
+<!-- source: ja/05-lists-and-tables.md fnv=4375100010e993f2 -->
+<!-- covers: Ui::list List::show List::show_keyed List::selection Ui::fill List::grow List::separators List::alternate_row_color List::scrollbar_track List::scrollbar_arrows List::smooth_wheel List::scroll_to List::scroll_offset Label::right sig=5539a4e18fd6d3cb -->
 # Lists and tables
 
 `ui.list(count, row_height)` is a list that only creates the visible rows. With ten thousand or a million items, one frame creates only the twenty or so rows on screen.
@@ -15,6 +15,14 @@ ui.list(items.len(), 32.0).grow().show(|ui, i| {
 ```
 
 Users scroll with the wheel, the scroll bar (drag the thumb, or click the empty part to move one page), or Tab.
+
+`alternate_row_color(color)` fills every second row, starting with the second. Combine it with `separators(false)` to hide the lines between rows.
+Selection and keyboard focus take precedence, and high contrast ignores the custom color.
+
+`scrollbar_track(color)` draws a track behind the thumb when the list needs a scrollbar. High contrast uses its own colors.
+Add `scrollbar_arrows(true)` to show arrow buttons that move one row at a time. The arrows are hidden without a track or when the list is too short to fit them.
+`smooth_wheel(true)` briefly animates ordinary Windows wheel notches. Fine wheel input, thumb drags, keyboard navigation and the system's reduced-motion setting still move the list immediately.
+Run `cargo run -p kargui --example gui_lab -- --style tauri` to try alternating rows, a track with arrow buttons and smooth wheel scrolling. Add `--scrollbar track` to remove only the arrow buttons.
 
 ## Telling rows apart by item id
 

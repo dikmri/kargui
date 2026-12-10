@@ -2,6 +2,92 @@
 
 use crate::geom::{Color, rgb};
 
+/// Overrides the palette and frame geometry of standard widgets in one window.
+///
+/// Set it with [`Ui::set_appearance`](crate::Ui::set_appearance). Unspecified values keep the
+/// normal appearance for that window's light or dark mode. High contrast takes precedence.
+///
+/// ```
+/// use kargui::{Appearance, Theme, rgb};
+///
+/// let light = Theme { accent: rgb(0x006b59), ..Theme::light() };
+/// let appearance = Appearance::default()
+///     .light_theme(light)
+///     .border_width(2.0)
+///     .corner_radius(10.0);
+/// # kargui::test::example(|ui| {
+/// ui.set_appearance(&appearance);
+/// ui.button("Save").primary();
+/// # });
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Appearance {
+    pub(crate) light: Option<Theme>,
+    pub(crate) dark: Option<Theme>,
+    pub(crate) border_width: Option<f32>,
+    pub(crate) corner_radius: Option<f32>,
+}
+
+impl Appearance {
+    /// Replaces the light-mode palette. To change only a few colors, start from [`Theme::light`].
+    ///
+    /// ```
+    /// use kargui::{Appearance, Theme, rgb};
+    /// let light = Theme { field: rgb(0xf4fbf9), ..Theme::light() };
+    /// let appearance = Appearance::default().light_theme(light);
+    /// # let _ = appearance;
+    /// ```
+    pub fn light_theme(mut self, theme: Theme) -> Self {
+        self.light = Some(theme);
+        self
+    }
+
+    /// Replaces the dark-mode palette. Light mode is unaffected.
+    ///
+    /// ```
+    /// use kargui::{Appearance, Theme, rgb};
+    /// let dark = Theme { accent: rgb(0x75dfc0), ..Theme::dark() };
+    /// let appearance = Appearance::default().dark_theme(dark);
+    /// # let _ = appearance;
+    /// ```
+    pub fn dark_theme(mut self, theme: Theme) -> Self {
+        self.dark = Some(theme);
+        self
+    }
+
+    /// Sets the ordinary frame width in logical pixels for framed controls, cards and popups.
+    /// A zero or negative width hides the ordinary frame, not the keyboard-focus indicator.
+    /// A non-finite value restores the default width.
+    ///
+    /// ```
+    /// use kargui::Appearance;
+    /// # kargui::test::example(|ui| {
+    /// ui.set_appearance(&Appearance::default().border_width(2.0));
+    /// ui.button("Save");
+    /// # });
+    /// ```
+    pub fn border_width(mut self, width: f32) -> Self {
+        self.border_width = width.is_finite().then(|| width.max(0.0));
+        self
+    }
+
+    /// Sets the corner radius in logical pixels for rectangular controls, cards and popups.
+    /// A zero or negative radius gives square corners. A non-finite value restores the default.
+    /// Circular indicators such as radio buttons and slider knobs keep their shape.
+    ///
+    /// ```
+    /// use kargui::Appearance;
+    /// # kargui::test::example(|ui| {
+    /// ui.set_appearance(&Appearance::default().corner_radius(0.0));
+    /// ui.card(|ui| { ui.label("Square corners"); });
+    /// # });
+    /// ```
+    pub fn corner_radius(mut self, radius: f32) -> Self {
+        self.corner_radius = radius.is_finite().then(|| radius.max(0.0));
+        self
+    }
+}
+
 /// The colors widgets are drawn with.
 ///
 /// kargui starts in the mode the operating system uses (Settings > Personalization > Colors)

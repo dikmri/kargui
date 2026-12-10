@@ -2014,7 +2014,12 @@ impl State {
                 if shift {
                     self.push(Event::HWheel { x: p.x as f32, y: p.y as f32, dx: -delta / 120.0 * WHEEL_STEP, shift: true });
                 } else {
-                    self.push(Event::Wheel { x: p.x as f32, y: p.y as f32, dy: -delta / 120.0 * WHEEL_STEP });
+                    let (x, y, dy) = (p.x as f32, p.y as f32, notch * WHEEL_STEP);
+                    self.push(if notch != 0.0 && notch.fract() == 0.0 {
+                        Event::WheelNotch { x, y, dy }
+                    } else {
+                        Event::Wheel { x, y, dy }
+                    });
                 }
                 Some(LRESULT(0))
             }

@@ -146,10 +146,16 @@ impl DrawList {
         self.quads.push(Quad { rect: [r.x, r.y, r.w, r.h], color, uv: [0.0; 4], extra: [radius, 0.0, 0.0, 0.0] });
     }
 
-    /// 枠付きの四角。外側を枠の色、内側を塗りの色で 2 回描く
+    /// 枠付きの四角。枠があれば外側を枠の色、内側を塗りの色で描く
     pub fn boxed(&mut self, r: Rect, fill: Color, border: Color, width: f32, radius: f32) {
+        if width <= 0.0 {
+            self.fill(r, fill, radius);
+            return;
+        }
         self.fill(r, border, radius);
-        self.fill(r.inset(width), fill, (radius - width).max(0.0));
+        if width < 0.5 * r.w.min(r.h) {
+            self.fill(r.inset(width), fill, (radius - width).max(0.0));
+        }
     }
 
     /// 文字の形 1 つ。x, y は形の左上（整数の画素）、ax, ay は表の中の位置

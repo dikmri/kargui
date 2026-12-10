@@ -260,7 +260,7 @@ pub(crate) enum Kind {
     TextArea { value: String, hint: String, rows: u32, font: Option<FontId>, code: Option<Box<Code>> },
     Space,
     /// 一覧（table は表の行の一覧。読み上げで行と升にする）
-    List { count: usize, separators: bool, view_h: f32, table: bool },
+    List { count: usize, separators: bool, alternate_row_color: Option<Color>, scrollbar_track: Option<Color>, scrollbar_arrows: bool, smooth_wheel: bool, view_h: f32, table: bool },
     Scroll,
     /// 選べる一覧の行（tab_stop: Tab で移る行。選んだ行、無ければ見えている最初の行）
     Item { selected: bool, tab_stop: bool },
@@ -3848,7 +3848,10 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn list(&mut self, count: usize, row_height: f32) -> List<'_, 'a> {
-        let (idx, id) = self.add(Kind::List { count, separators: true, view_h: 0.0, table: false }, Dir::List);
+        let (idx, id) = self.add(Kind::List {
+            count, separators: true, alternate_row_color: None, scrollbar_track: None,
+            scrollbar_arrows: false, smooth_wheel: false, view_h: 0.0, table: false,
+        }, Dir::List);
         let row_h = self.px(row_height).max(1.0);
         self.tree.layout[idx].row_h = row_h;
         List { ui: self, idx, id, count, row_h, scroll_to: None, selection: None, type_ahead: None }
@@ -3954,6 +3957,26 @@ impl<'a> Ui<'a> {
     /// ```
     pub fn set_dark(&mut self, dark: bool) {
         self.cx.set_dark(dark);
+    }
+
+    /// Sets this window's palettes and widget frames (call before creating widgets).
+    ///
+    /// The appearance stays until changed. Use [`Appearance::default`](crate::Appearance::default)
+    /// to restore the standard appearance. High contrast keeps its own palette and frames.
+    /// This does not change widget sizes, their interaction, native window decorations or native
+    /// file dialogs. Set it separately in [`App::window`](crate::App::window) for a second window.
+    ///
+    /// ```
+    /// use kargui::{Appearance, Theme, rgb};
+    /// let light = Theme { accent: rgb(0x006b59), ..Theme::light() };
+    /// let appearance = Appearance::default().light_theme(light).border_width(2.0).corner_radius(10.0);
+    /// # kargui::test::example(|ui| {
+    /// ui.set_appearance(&appearance);
+    /// ui.button("Save").primary();
+    /// # });
+    /// ```
+    pub fn set_appearance(&mut self, appearance: &crate::Appearance) {
+        self.cx.set_appearance(appearance);
     }
 
     /// The window's font: the one text uses when its widget has no font of its own.
@@ -8043,6 +8066,77 @@ impl<'u> List<'u, '_> {
         }
         self
     }
+
+    /// Fills every second row, starting with the second row, with `color`.
+    /// Selection and keyboard focus still take precedence. High contrast ignores the custom color.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// let stripe = if ui.dark() { kargui::rgb(0x26292d) } else { kargui::rgb(0xf3f3f3) };
+    /// ui.list(100, 28.0).alternate_row_color(stripe).separators(false).show(|ui, i| {
+    ///     ui.label(format!("Row {i}"));
+    /// });
+    /// # });
+    /// ```
+    pub fn alternate_row_color(self, color: Color) -> Self {
+        if let Kind::List { alternate_row_color, .. } = &mut self.ui.tree.info[self.idx].kind {
+            *alternate_row_color = Some(color);
+        }
+        self
+    }
+
+    /// Shows an opaque track of the given color behind the thumb when the list needs a scrollbar.
+    /// Uses the theme's field and separator colors in high contrast.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// ui.list(100, 28.0).scrollbar_track(kargui::rgb(0xf1f1f1)).show(|ui, i| {
+    ///     ui.label(format!("Row {i}"));
+    /// });
+    /// # });
+    /// ```
+    pub fn scrollbar_track(self, color: Color) -> Self {
+        if let Kind::List { scrollbar_track, .. } = &mut self.ui.tree.info[self.idx].kind {
+            *scrollbar_track = Some(color);
+        }
+        self
+    }
+
+    /// Adds clickable up and down arrows to the ends of a [`List::scrollbar_track`].
+    /// Each press moves by one row. The arrows are hidden when the scrollbar has too little room.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// ui.list(100, 26.0).scrollbar_track(kargui::rgb(0xf2f2f2)).scrollbar_arrows(true).show(|ui, i| {
+    ///     ui.label(format!("Row {i}"));
+    /// });
+    /// # });
+    /// ```
+    pub fn scrollbar_arrows(self, on: bool) -> Self {
+        if let Kind::List { scrollbar_arrows, .. } = &mut self.ui.tree.info[self.idx].kind {
+            *scrollbar_arrows = on;
+        }
+        self
+    }
+
+    /// Animates ordinary Windows wheel notches over a short interval instead of jumping.
+    /// Off by default. Fine wheel input, thumb drags, keyboard navigation and reduced motion
+    /// remain immediate.
+    ///
+    /// ```
+    /// # kargui::test::example(|ui| {
+    /// ui.list(100, 28.0).smooth_wheel(true).show(|ui, i| {
+    ///     ui.label(format!("Row {i}"));
+    /// });
+    /// # });
+    /// ```
+    pub fn smooth_wheel(self, on: bool) -> Self {
+        if let Kind::List { smooth_wheel, .. } = &mut self.ui.tree.info[self.idx].kind {
+            *smooth_wheel = on;
+        }
+        self
+    }
+
     /// Scrolls so that the content starts `offset` logical pixels above the top of the list.
     ///
     /// ```
@@ -8167,6 +8261,7 @@ impl<'u> List<'u, '_> {
                 if next != start {
                     sel = Some(next);
                     cx.focus = Some(row_id(next));
+                    cx.stop_wheel_scroll(id);
                     let (rh, view) = (row_h / scale, view_h / scale);
                     let top = next as f32 * rh;
                     let off = cx.scrolls.entry(id).or_insert(0.0);
@@ -8181,6 +8276,9 @@ impl<'u> List<'u, '_> {
         }
         let content_h = count as f32 * row_h;
         let max = ((content_h - view_h) / scale).max(0.0);
+        if scroll_to.is_some() {
+            cx.stop_wheel_scroll(id);
+        }
         let offset = scroll_to.unwrap_or_else(|| cx.scrolls.get(&id).copied().unwrap_or(0.0)).clamp(0.0, max);
         cx.scrolls.insert(id, offset);
         let off_px = (offset * scale).round();
