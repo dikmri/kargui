@@ -5344,6 +5344,35 @@ mod tests {
     }
 
     #[test]
+    fn navigation_keys_work_after_scrolling_the_selected_row_out_of_view() {
+        let names: Vec<String> = (0..60).map(|i| format!("{i} row")).collect();
+        let mut missed = Vec::new();
+        for (list, suffix) in ["", " (t)"].into_iter().enumerate() {
+            for (edge, index, away, arrow, neighbor) in [(Key::Home, 0, 800.0, Key::Down, 1), (Key::End, 59, -800.0, Key::Up, 58)] {
+                for (key, expected) in [(edge, index), (arrow, neighbor)] {
+                    let mut h = Harness::new(Fruits { list: None, table: None, names: names.clone() });
+                    let name = format!("{index} row{suffix}");
+                    let shown = |h: &Harness<Fruits>, name: &str| {
+                        let view = h.rt.cx.prev.lists[list].rect;
+                        h.find(name).is_some_and(|r| r.y >= view.y && r.bottom() <= view.bottom())
+                    };
+                    h.click(&format!("2 row{suffix}")).press(edge);
+                    assert!(shown(&h, &name), "{edge:?} reached {name}");
+                    h.scroll(&name, away);
+                    assert!(!shown(&h, &name), "wheel scrolled {name} out of view");
+                    h.press(key);
+                    let expected_name = format!("{expected} row{suffix}");
+                    let selected = if list == 0 { h.app().list } else { h.app().table };
+                    if selected != Some(expected) || !shown(&h, &expected_name) {
+                        missed.push((key, expected_name));
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "selection or scrolling failed: {missed:?}");
+    }
+
+    #[test]
     fn the_scroll_bar_of_a_text_area_can_be_pressed_and_dragged() {
         // 入力欄そのものの当たりが、中のスクロールの棒を覆っていた（一覧の行と同じ）
         struct Notes {

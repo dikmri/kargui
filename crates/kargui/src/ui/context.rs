@@ -1708,7 +1708,11 @@ impl Context {
                 // キーは、焦点のある部品が使う物ならその部品へ、使わない物はアプリへ（Ui::shortcut）
                 Event::Key { key, mods } => {
                     let text = self.focus.is_some_and(|f| self.is_text_input(f));
-                    let arrows = self.focus.is_some_and(|f| self.prev.hits.iter().any(|h| h.id == f && h.arrows));
+                    let arrows = self.focus.is_some_and(|f| {
+                        // 一覧の選んだ行は画面外に出ると当たりが消えるが、キーはその行に届ける。
+                        (self.prev.items.contains_key(&f) && !self.prev.disabled.contains(&f))
+                            || self.prev.hits.iter().any(|h| h.id == f && h.arrows)
+                    });
                     let vertical = self.focus.is_some_and(|f| self.prev.hits.iter().any(|h| h.id == f && h.vertical));
                     let lines = vertical && !mods.alt && !mods.ctrl && matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
                     if (text && (text_input_takes(key, mods) || lines)) || (arrows && arrows_take(key, mods)) {
