@@ -1,8 +1,9 @@
 //! Linux の窓（Wayland）。Windows の platform.rs と同じく、OS との境目をこのファイルに閉じる。
 //!
 //! 窓は xdg-shell、絵は CPU の道（cpu_frame）で描いて wl_shm の共有メモリに写す（2 枚を交互に使い、合成が
-//! 読み終えた絵だけに描く）。倍率は fractional-scale（1/120 単位）で受け、絵は物理ピクセルで作り、viewporter で
-//! 論理の大きさに合わせる。キー配列は libxkbcommon を動く時に読む（xkbcommon-dl。組み立てに開発用の部品が要らない）。
+//! 読み終えた絵だけに描く）。倍率は fractional-scale を優先し、無ければ面か出力の整数倍率を使う。
+//! 絵は物理ピクセルで作り、viewporter か buffer-scale で論理の大きさに合わせる。キー配列は組み立てに依存せず、
+//! libxkbcommon を動く時に読む（xkbcommon-dl）。
 //! 待つのは poll の 1 か所（Wayland の接続・ほかのスレッドから起こす eventfd・時間）。
 //!
 //! クリップボードは wl_data_device（文字だけ）。地元の日付と時刻は C の localtime_r で読む。
@@ -34,8 +35,8 @@ use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
 use rustix::pipe::{PipeFlags, pipe_with};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_pointer, wl_registry, wl_seat,
-    wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard,
+    wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{self, Shape};
@@ -369,6 +370,30 @@ struct Ime {
 /// 窓の番号。面や xdg の窓の知らせに添えて、どの窓の物かを分ける
 type WinId = u32;
 
+struct Output {
+    name: u32,
+    proxy: wl_output::WlOutput,
+    scale: u32,
+}
+
+#[derive(Default)]
+struct SurfaceScale {
+    /// preferred_buffer_scale が来ない古い合成で、面が載っている出力の番号
+    outputs: Vec<u32>,
+    preferred: Option<u32>,
+    fractional: Option<u32>,
+}
+
+impl SurfaceScale {
+    fn effective(&self, output_scale: impl Fn(u32) -> Option<u32>) -> u32 {
+        self.fractional.unwrap_or_else(|| {
+            self.preferred
+                .unwrap_or_else(|| self.outputs.iter().copied().filter_map(output_scale).max().unwrap_or(1))
+                .saturating_mul(120)
+        })
+    }
+}
+
 /// 窓 1 つ分（主の窓と、Ui::window で開いた窓）。Windows の platform.rs と同じく、窓ごとに Runtime を持ち、
 /// アプリは窓どうしで分け合う（State::app）
 struct Win {
@@ -393,8 +418,7 @@ struct Win {
     /// 論理の大きさと、倍率（1/120 単位。fractional-scale が無ければ整数の倍率 × 120）
     logical: (i32, i32),
     scale120: u32,
-    /// fractional-scale が無い時の整数の倍率（wl_surface の preferred_buffer_scale）
-    int_scale: i32,
+    scaling: SurfaceScale,
     configured: bool,
     /// 隠している（Ui::hide_window）。ビューは回すが描かない（描くと地図に戻ってしまう）
     hidden: bool,
@@ -466,6 +490,21 @@ impl Win {
         self.need_frame = true;
         self.why = "size";
         log::event("window.size", &format!("logical={}x{} scale={:.3}{}", self.logical.0, self.logical.1, self.scale(), self.tag()), &format!("physical={w}x{h}"));
+    }
+
+    fn update_scale(&mut self, outputs: &[Output]) {
+        let scale = self.scaling.effective(|name| outputs.iter().find(|o| o.name == name).map(|o| o.scale));
+        if scale != self.scale120 {
+            self.scale120 = scale;
+            self.apply_size();
+        }
+    }
+
+    fn leave_output(&mut self, name: u32, outputs: &[Output]) {
+        if let Some(i) = self.scaling.outputs.iter().position(|&n| n == name) {
+            self.scaling.outputs.swap_remove(i);
+            self.update_scale(outputs);
+        }
     }
 
     /// 題の帯の様子を Runtime に渡す（変わった時だけ描き直す）
@@ -556,7 +595,7 @@ impl Win {
         }
         match &self.viewport {
             Some(v) => v.set_destination(self.logical.0, self.logical.1),
-            None => self.surface.set_buffer_scale(self.int_scale),
+            None => self.surface.set_buffer_scale((self.scale120 / 120) as i32),
         }
         if self.animating && !self.frame_callback {
             self.surface.frame(qh, self.id);
@@ -584,6 +623,7 @@ struct State {
     wm_base: xdg_wm_base::XdgWmBase,
     viewporter: Option<wp_viewporter::WpViewporter>,
     frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    outputs: Vec<Output>,
     deco_mgr: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     /// 座席（窓を動かす・大きさを変える・窓のメニューを頼む時に渡す）
     seat: Option<wl_seat::WlSeat>,
@@ -664,6 +704,22 @@ impl State {
         self.windows.iter().find(|w| &w.surface == surface).map(|w| w.id)
     }
 
+    fn bind_output(&mut self, registry: &wl_registry::WlRegistry, name: u32, version: u32) {
+        let proxy = registry.bind(name, version.min(3), &self.qh, name);
+        self.outputs.push(Output { name, proxy, scale: 1 });
+    }
+
+    fn remove_output(&mut self, name: u32) {
+        let Some(i) = self.outputs.iter().position(|o| o.name == name) else { return };
+        let o = self.outputs.swap_remove(i);
+        if o.proxy.version() >= 3 {
+            o.proxy.release();
+        }
+        for w in &mut self.windows {
+            w.leave_output(name, &self.outputs);
+        }
+    }
+
     fn pointer_index(&self) -> Option<usize> {
         self.pointer_win.and_then(|id| self.index(id))
     }
@@ -696,7 +752,9 @@ impl State {
             d
         });
         let viewport = self.viewporter.as_ref().map(|v| v.get_viewport(&surface, qh, ()));
-        let fractional = self.frac_mgr.as_ref().map(|m| m.get_fractional_scale(&surface, qh, id));
+        let fractional = viewport.as_ref().and(self.frac_mgr.as_ref()).map(|m| m.get_fractional_scale(&surface, qh, id));
+        // wl_surface v6 の preferred_buffer_scale は、最初の通知までは 1 と決まっている。
+        let scaling = SurfaceScale { preferred: (surface.version() >= 6).then_some(1), ..SurfaceScale::default() };
         surface.commit();
         // 読み上げ。AT-SPI の接続は accesskit_unix が自分のスレッドで行うので、起動を待たせない
         let a11y_actions = Arc::new(Mutex::new(Vec::new()));
@@ -721,7 +779,7 @@ impl State {
             background: [0.0; 4],
             logical,
             scale120: 120,
-            int_scale: 1,
+            scaling,
             configured: false,
             hidden: false,
             min: min_size.map(|(w, h)| (w.round() as i32, h.round() as i32)),
@@ -1442,6 +1500,7 @@ pub(crate) fn run(options: Options, app: Box<dyn App>) -> Result<(), crate::Erro
         wm_base,
         viewporter,
         frac_mgr,
+        outputs: Vec::new(),
         deco_mgr,
         seat: seat.clone(),
         buttons: Csd::buttons(""),
@@ -1486,6 +1545,14 @@ pub(crate) fn run(options: Options, app: Box<dyn App>) -> Result<(), crate::Erro
         axis_h_value120: 0,
         started,
     };
+    if st.compositor.version() < 6 {
+        // 初回の global は State の Dispatch を通らない。あとから増減する出力は registry のイベントで扱う。
+        globals.contents().with_list(|list| {
+            for g in list.iter().filter(|g| g.interface == wl_output::WlOutput::interface().name) {
+                st.bind_output(globals.registry(), g.name, g.version);
+            }
+        });
+    }
     if st.xkb.is_none() {
         log::event("keyboard.xkb", "", "error=libxkbcommon.so could not be loaded (keys will not work)");
     }
@@ -1596,7 +1663,33 @@ pub(crate) fn run(options: Options, app: Box<dyn App>) -> Result<(), crate::Erro
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(st: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_registry::Event::Global { name, interface, version }
+                if st.compositor.version() < 6 && interface == wl_output::WlOutput::interface().name =>
+            {
+                st.bind_output(registry, name, version);
+            }
+            wl_registry::Event::GlobalRemove { name } => st.remove_output(name),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, u32> for State {
+    fn event(st: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, name: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Scale { factor } = event
+            && let Some(o) = st.outputs.iter_mut().find(|o| o.name == *name)
+            && o.scale != factor.max(1) as u32
+        {
+            o.scale = factor.max(1) as u32;
+            for w in &mut st.windows {
+                if w.scaling.outputs.contains(name) {
+                    w.update_scale(&st.outputs);
+                }
+            }
+        }
+    }
 }
 
 delegate_noop!(State: wl_compositor::WlCompositor);
@@ -1699,15 +1792,27 @@ impl Dispatch<xdg_toplevel::XdgToplevel, WinId> for State {
 
 impl Dispatch<wl_surface::WlSurface, WinId> for State {
     fn event(st: &mut Self, _: &wl_surface::WlSurface, event: wl_surface::Event, id: &WinId, _: &Connection, _: &QueueHandle<Self>) {
-        // fractional-scale が無い合成では、整数の倍率で描く
-        if let wl_surface::Event::PreferredBufferScale { factor } = event
-            && let Some(w) = st.win(*id)
-            && w.viewport.is_none()
-            && factor != w.int_scale
-        {
-            w.int_scale = factor.max(1);
-            w.scale120 = w.int_scale as u32 * 120;
-            w.apply_size();
+        let Some(i) = st.index(*id) else { return };
+        let w = &mut st.windows[i];
+        match event {
+            wl_surface::Event::PreferredBufferScale { factor } => {
+                w.scaling.preferred = Some(factor.max(1) as u32);
+                w.update_scale(&st.outputs);
+            }
+            wl_surface::Event::Enter { output } => {
+                if let Some(&name) = output.data::<u32>()
+                    && !w.scaling.outputs.contains(&name)
+                {
+                    w.scaling.outputs.push(name);
+                    w.update_scale(&st.outputs);
+                }
+            }
+            wl_surface::Event::Leave { output } => {
+                if let Some(&name) = output.data::<u32>() {
+                    w.leave_output(name, &st.outputs);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -1715,12 +1820,11 @@ impl Dispatch<wl_surface::WlSurface, WinId> for State {
 impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, WinId> for State {
     fn event(st: &mut Self, _: &wp_fractional_scale_v1::WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, id: &WinId, _: &Connection, _: &QueueHandle<Self>) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
-            && let Some(w) = st.win(*id)
-            && scale != w.scale120
-            && w.viewport.is_some()
+            && let Some(i) = st.index(*id)
         {
-            w.scale120 = scale.max(1);
-            w.apply_size();
+            let w = &mut st.windows[i];
+            w.scaling.fractional = Some(scale.max(1));
+            w.update_scale(&st.outputs);
         }
     }
 }
@@ -2177,6 +2281,32 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for State {
 mod tests {
     use super::*;
     use xdg_toplevel::ResizeEdge as E;
+
+    #[test]
+    fn backing_scale_follows_entered_outputs_without_surface_preferences() {
+        let output = |name| match name {
+            10 => Some(1),
+            20 => Some(2),
+            _ => None,
+        };
+        let mut s = SurfaceScale::default();
+        assert_eq!(s.effective(output), 120);
+        s.outputs.extend([10, 20]);
+        assert_eq!(s.effective(output), 240, "a window spanning two outputs uses the sharper buffer");
+        s.outputs.remove(1);
+        assert_eq!(s.effective(output), 120, "leaving the high-DPI output restores the remaining scale");
+    }
+
+    #[test]
+    fn surface_preferences_take_priority_over_output_scales() {
+        let output = |_| Some(2);
+        let mut s = SurfaceScale { outputs: vec![10], preferred: Some(1), fractional: None };
+        assert_eq!(s.effective(output), 120);
+        s.preferred = Some(2);
+        assert_eq!(s.effective(output), 240);
+        s.fractional = Some(180);
+        assert_eq!(s.effective(output), 180);
+    }
 
     #[test]
     fn window_edges_resize_and_corners_take_both_sides() {

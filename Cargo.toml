@@ -12,3 +12,9 @@ rust-version = "1.95"
 lto = true
 codegen-units = 1
 strip = true
+
+# 最適化付きの小さな回帰計測用。配布用 release のリンク設定は変えない。
+[profile.frame-bench]
+inherits = "release"
+lto = false
+codegen-units = 16

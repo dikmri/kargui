@@ -19,6 +19,8 @@ targets = ["x86_64-pc-windows-msvc"]
 # Windows でも、Windows 以外の文字の道（parley・swash）を使う。Windows の上で、Linux や macOS と同じ文字の道の
 # 試験を走らせるため（cargo test -p kargui --features portable-text）
 portable-text = ["dep:parley", "dep:swash"]
+# フレーム計測の試験だけで使う。本体の組み立てには影響しない。
+frame-bench = []
 
 # どの OS でも使う物（部品・並べ方・描き方・試験台）
 [dependencies]

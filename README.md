@@ -131,6 +131,48 @@ cargo run -p xtask -- check                      # doc and example coverage, wid
 The input method checks type into the foreground window, so they run only while the author is away
 (`tools/away-run.ps1`).
 
+### Platform quality checks
+
+The shared harness checks Tab traversal, the distinction between IME preedit and committed text,
+and accessibility focus when a dialog closes at scale factors 1.25, 1.5, and 2. It does not drive
+native IMEs or screen readers.
+
+| Environment | Check and scope |
+|---|---|
+| Windows | Run `cargo build --locked -p taskbook-kargui`, then run `tools/ci/windows-uia.ps1` in Windows PowerShell. It checks the exposed edit and button, and whether a UIA action updates the app and accessibility tree. It does not send keystrokes or check NVDA speech. |
+| Linux / WSLg | Build Taskbook on Linux with a working Wayland or X11 display and run `bash tools/ci/linux-window.sh wayland target/debug/taskbook-kargui logs/wayland.log`. Use `x11` for X11. The script verifies the backend, presentation, and scrolling. CI runs under Weston at 2× and Xvfb at 1.5×. |
+| macOS | Run `bash tools/ci/check-macos-window.sh <extracted-artifact-directory>` on the `macos-window` artifacts from [CI](.github/workflows/ci.yml). It verifies AX operations and the secondary window lifecycle, and reports observed native IME and backing scales. A virtual runner is not a Retina hardware check. |
+
+On physical systems at 125%, 150% and 200% where available, tab into the field and compose Japanese
+text. Check that the first Enter commits only the composition and the next submits once, and that
+the candidate window does not cover the composition. With NVDA, Orca or VoiceOver, check widget
+names and roles, focus traversal within the dialog, and focus restoration on close.
+
+### Frame regression benchmark
+
+From the repository root, run `cargo frame-bench`. It scrolls a 10,000-row list back and forth
+in 32 px steps, inserts and deletes one character in 26 lines of code, and updates a 16×16 px
+region of a 640×320 external surface. No native window, external tools, or separate checkout is
+needed. The viewport is 800×480 at scale 1; each workload uses 32 warm-up frames and 128 measured frames.
+
+The report is `target/kargui-frame-bench.json`. Set `KARGUI_BENCH_OUTPUT` to keep before and after
+reports separate (relative paths are resolved from the repository root). Set `KARGUI_BENCH_SAMPLES`
+to a value from 1 to 4096 for a smoke run. For comparisons, use the same machine, Rust toolchain,
+fonts and sample count, and match the OS and text backend recorded in the report.
+
+- Times are in nanoseconds. `runtime_frame_ns` covers input, view building, layout, and draw list
+  generation. `cpu_draw_ns` covers damage planning and CPU rasterization. `total_ns` adds both
+  intervals for each frame before calculating percentiles.
+- `allocation_calls` and `requested_bytes` count the same two intervals in a separate pass.
+  Reallocations count the entire requested size. This is not resident memory.
+- `repainted_pixels` adds the areas of rasterized rectangles, counting overlaps once per repaint
+  and excluding pixel copies during scrolling. `p50` and `p95` are the nearest-rank percentiles
+  (`ceil(sample count × percentile)`, counting from one).
+
+The command uses a dedicated optimized profile. It does not measure OS presentation, waiting, GPU
+rendering, or external pixel production. It does not measure app startup or end-to-end latency and
+is not directly comparable to the real-window numbers above.
+
 ## Status and next steps
 
 0.1 was the first release. 0.2 added the widgets and mechanisms most everyday desktop apps need,

@@ -37,7 +37,6 @@ pub(crate) struct FrameOut {
     pub want_frame: bool,
     /// この時間がたったら起こしてほしい（Ui::request_frame_after、ツールチップ）
     pub wake_after: Option<std::time::Duration>,
-
 }
 
 impl Runtime {
@@ -107,10 +106,9 @@ impl Runtime {
                 }
             }
         }
-        // 前のフレームで重ねて出していた物（開いた・閉じたを見分けて焦点を動かす）
-        let before = self.cx.prev.overlays.clone();
+        // フレームの最初の描画から、直前のフレームの重ね表示を受け取る
         draw::layout(&mut tree, &mut self.cx);
-        draw::paint(&tree, &mut self.cx, &mut self.draw);
+        let before = draw::paint(&tree, &mut self.cx, &mut self.draw);
         // 一覧の見える範囲を決めた高さがずれていたら（最初のフレーム、窓の大きさが変わった時）、
         // 決まった高さでこのフレームの中でもう一度回す。余分なフレームを画面に出さない
         if draw::list_needs_refresh(&tree) {
@@ -118,7 +116,8 @@ impl Runtime {
             self.view_pass(view, &mut tree);
             want |= std::mem::take(&mut self.cx.want_frame);
             draw::layout(&mut tree, &mut self.cx);
-            draw::paint(&tree, &mut self.cx, &mut self.draw);
+            // 中間の描画は、フレーム間の焦点の切り替えには使わない
+            drop(draw::paint(&tree, &mut self.cx, &mut self.draw));
         }
         // 描いた時に頼まれたフレーム（外の絵の面の描く場所が変わった）
         want |= std::mem::take(&mut self.cx.want_frame);
@@ -159,7 +158,8 @@ impl Runtime {
     /// （か消えた）時に、開く前の焦点（無ければ出す元の部品）へ戻す。ツールチップは焦点に関わらない
     fn overlay_focus(&mut self, before: &[OverlayInfo], tree: &Tree) {
         let exists = |id: Id| tree.info.iter().any(|n| n.id == id);
-        let now = self.cx.prev.overlays.clone();
+        let now = &self.cx.prev.overlays;
+        let disabled = &self.cx.prev.disabled;
         for o in now.iter().filter(|o| !before.iter().any(|p| p.id == o.id)) {
             crate::log::event("overlay.open", &format!("kind={:?}", o.kind), &format!("id={:x}", o.id.0));
         }
@@ -179,7 +179,7 @@ impl Runtime {
                 None => ret.or(o.anchor),
             };
             let inside = self.cx.focus.is_none_or(|f| o.focus.contains(&f) || !exists(f));
-            if let (true, Some(b)) = (inside, back.filter(|&b| exists(b))) {
+            if let (true, Some(b)) = (inside, back.filter(|&b| !disabled.contains(&b) && exists(b))) {
                 self.cx.focus = Some(b);
             }
         }

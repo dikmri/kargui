@@ -17,6 +17,12 @@
   content before the dialog's content was laid out, when its height was still 0, so it went back to
   the top every frame. Found while porting a web browser: the lower groups of its Settings dialog
   could not be reached.
+- Fixed: closing a dialog or popup no longer moves keyboard focus to a widget that became disabled
+  while the overlay was open.
+- Fixed: scrolling no longer leaves stale pixels when an opaque background is clipped to only
+  part of the scrolling area.
+- Fixed: Wayland windows use the output's integer scale when an older compositor does not provide
+  a per-surface scale. On such compositors, a 2× output no longer stretches a 1× image.
 
 ## 0.6.0 (2026-11-30)
 

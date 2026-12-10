@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>週刊 KARGUI｜軽さを、測れる設計へ。</title>
+<style>
+  :root { color-scheme: light; --paper: #fff9ef; --ink: #201d28; --muted: #554f60; --line: #c4bac4; --red: #a31347; --pink: #ff4778; --yellow: #ffd862; --surface: #fffdf9; --sans: system-ui, "Yu Gothic UI", "Meiryo", sans-serif; --mono: ui-monospace, Consolas, monospace; }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.75 var(--sans); }
+  a { color: var(--red); text-underline-offset: .2em; }
+  a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--red); outline-offset: 4px; }
+  .skip { position: absolute; left: 1rem; top: 1rem; padding: .4rem .8rem; background: var(--surface); transform: translateY(-200%); }
+  .skip:focus { transform: none; z-index: 2; }
+  .sheet { width: min(74rem, 100% - 3rem); margin: auto; }
+  .masthead { padding-top: .6rem; border-top: .55rem solid var(--red); border-bottom: 2px solid var(--ink); }
+  .nameplate { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1.5rem; }
+  .brand { font-size: clamp(1.7rem, 4.4vw, 3.25rem); font-weight: 1000; letter-spacing: -.06em; line-height: 1.1; }
+  .brand small { font-size: .48em; letter-spacing: .13em; margin-inline-end: .5em; }
+  .folio, .kicker, .ribbon, .source { font: 700 .78rem/1.55 var(--mono); letter-spacing: .08em; }
+  .folio { color: var(--muted); }
+  .jump { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; margin-top: .5rem; padding-bottom: .42rem; font-size: .85rem; font-weight: 800; }
+  .cover { display: grid; grid-template-columns: 1.15fr minmax(0, 1fr); gap: clamp(1.2rem, 4vw, 3.3rem); align-items: center; padding: clamp(1.65rem, 4vw, 3.3rem) 0; border-bottom: 2px solid var(--ink); }
+  .kicker { color: var(--red); margin: 0 0 .6rem; }
+  h1, h2, h3, p, figure { margin: 0; }
+  h1 { font-size: clamp(2.25rem, 5.25vw, 4.45rem); line-height: 1.12; font-weight: 1000; letter-spacing: -.07em; }
+  .line { display: block; }
+  .lede { margin-top: 1rem; max-width: 37em; font-weight: 650; }
+  .ribbon { display: inline-block; padding: .24rem .52rem; background: var(--yellow); color: var(--ink); margin-top: 1rem; }
+  .art { background: #272132; color: #fff6ef; padding: .6rem .8rem .8rem; border: 1px solid #272132; box-shadow: .34rem .34rem 0 var(--red); min-width: 0; }
+  .art svg { display: block; width: 100%; height: auto; }
+  .art figcaption { font-size: .83rem; padding: 0 .55rem; line-height: 1.5; }
+  section { margin-top: clamp(1.9rem, 4vw, 3.5rem); scroll-margin-top: 1rem; }
+  .section-head { display: flex; align-items: baseline; gap: .75rem; border-bottom: 2px solid var(--ink); padding-bottom: .45rem; margin-bottom: 1rem; }
+  .index { color: var(--red); font: 900 .83rem/1 var(--mono); white-space: nowrap; }
+  h2 { font-size: clamp(1.55rem, 3.55vw, 2.45rem); line-height: 1.2; font-weight: 950; letter-spacing: -.055em; }
+  h3 { font-size: 1.15rem; line-height: 1.4; font-weight: 900; }
+  .articles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
+  .story { padding: 1rem; border: 1px solid var(--line); border-top: .33rem solid var(--red); background: var(--surface); }
+  .story h3 { margin: .2rem 0 .55rem; }
+  .story p + p { margin-top: .55rem; }
+  .source { display: block; margin-top: .7rem; letter-spacing: 0; overflow-wrap: anywhere; }
+  .intro { max-width: 60rem; margin-bottom: .85rem; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); font-variant-numeric: tabular-nums; }
+  caption { text-align: start; font-size: .87rem; font-weight: 800; margin-bottom: .45rem; color: var(--muted); }
+  th, td { padding: .55rem .8rem; border-bottom: 1px solid var(--line); }
+  thead { background: var(--ink); color: #fff9ef; }
+  tbody th { text-align: start; }
+  td { text-align: end; white-space: nowrap; }
+  td:last-child { color: var(--red); font-weight: 900; }
+  .note { color: var(--muted); font-size: .91rem; margin-top: .62rem; }
+  details { margin-top: .75rem; border-left: .28rem solid var(--yellow); padding: .45rem .8rem; background: var(--surface); }
+  summary { font-weight: 850; cursor: pointer; }
+  details p { margin-top: .35rem; }
+  .checklist, .stages { list-style: none; padding: 0; margin: 0; }
+  .checklist li { border-bottom: 1px solid var(--line); padding: .52rem 0; }
+  .checklist b { color: var(--red); }
+  .stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+  .stages li { background: var(--surface); border: 1px solid var(--line); padding: .8rem 1rem; }
+  .stages .priority { display: inline-block; padding: .1rem .42rem; background: var(--yellow); color: var(--ink); line-height: 1.55; font: 900 .85rem/1.55 var(--mono); }
+  .stages h3 { margin: .35rem 0 .15rem; }
+  .stages p + p { margin-top: .42rem; }
+  code { font-family: var(--mono); overflow-wrap: anywhere; }
+  footer { border-top: 2px solid var(--ink); margin: 2.3rem 0 1.5rem; padding-top: .75rem; color: var(--muted); font-size: .85rem; }
+  @media (max-width: 52rem) { .articles { grid-template-columns: 1fr; } }
+  @media (max-width: 40rem) { .sheet { width: calc(100% - 1.5rem); } .cover, .stages { grid-template-columns: 1fr; } .art { max-width: 31rem; } th, td { padding: .48rem .26rem; font-size: .84rem; } }
+  @media print { :root { --paper: white; } .sheet { width: 100%; } .jump, .skip { display: none; } .cover, .story, .stages li { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">本文へ</a>
+<div class="sheet">
+  <header class="masthead">
+    <div class="nameplate"><div class="brand"><small>週刊</small>KARGUI</div><div class="folio">技術レビュー特別号 / RUST NATIVE GUI</div></div>
+    <nav class="jump" aria-label="目次"><a href="#changes">改修の中身</a><a href="#results">実測</a><a href="#checks">検証</a><a href="#roadmap">次の一手</a></nav>
+  </header>
+  <main id="main">
+    <div class="cover">
+      <div>
+        <p class="kicker">巻頭特集｜機能の次は、足元を磨く</p>
+        <h1><span class="line">軽さを、</span><span class="line">測れる設計へ。</span></h1>
+        <p class="lede">描画・配置・キーボードフォーカスを点検。見た目を壊さずに捨てられる仕事を減らし、次の機能を載せる前に守るべき基準を決めた。</p>
+        <p class="ribbon">公開 API 変更なし / 依存追加なし</p>
+      </div>
+      <figure class="art">
+        <svg viewBox="0 0 460 230" role="img" aria-labelledby="art-title art-desc">
+          <title id="art-title">スクロールの部分描画</title>
+          <desc id="art-desc">スクロールで再利用する画素の領域には上向き矢印、固定背景と露出した領域には黄色の再描画マーク。</desc>
+          <defs><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v8" stroke="#ffd862" stroke-width="2" opacity=".45"/></pattern></defs>
+          <rect x="28" y="25" width="403" height="177" rx="8" fill="#30283c" stroke="#a192a6" stroke-width="2"/>
+          <path d="M29 53h402" stroke="#a192a6"/>
+          <circle cx="46" cy="39" r="4" fill="#ff4778"/><circle cx="61" cy="39" r="4" fill="#ffd862"/><circle cx="76" cy="39" r="4" fill="#fff6ef"/>
+          <text x="414" y="43" text-anchor="end" font-family="monospace" font-size="11" fill="#e6d6e7">CPU / PARTIAL FRAME</text>
+          <rect x="55" y="71" width="350" height="108" rx="3" fill="#3b3149" stroke="#a192a6"/>
+          <path d="M55 98h350m-350 27h350m-350 27h350m-280-81v108m70-108v108m70-108v108m70-108v108" stroke="#76647e"/>
+          <path d="M55 125h350v27H55zm0 38h350v16H55z" fill="url(#hatch)" stroke="#ffd862" stroke-width="1.5"/>
+          <path d="M218 116V83m-12 12l12-12 12 12" stroke="#ff7094" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          <text x="242" y="103" font-family="monospace" font-size="13" font-weight="700" fill="#fff6ef">BLIT</text>
+        </svg>
+        <figcaption>概念図：動かせる画素は再利用。固定背景の帯と、新しく見えた領域は描き直す。</figcaption>
+      </figure>
+    </div>
+
+    <section id="changes" aria-labelledby="changes-title">
+      <div class="section-head"><span class="index">01 / REVIEW</span><h2 id="changes-title">コードの奥で変えた、3つのこと</h2></div>
+      <div class="articles">
+        <article class="story">
+          <p class="kicker">差分描画</p><h3>スクロールで固定背景をずらさない</h3>
+          <p>不透明な背景でも、クリップで一部しか見えていなければ、画素をずらすだけでは古い背景が残る。実際の可視範囲がスクロール領域全体を覆うときだけ、背景を再描画対象から外す。</p>
+          <p>変化のないタイルの照合を減らし、同じ変更タイルは一度だけ登録。全画面描画が決まっているときは差分計画を作らず、次のフレーム用の要約だけ残す。</p>
+          <span class="source"><a href="crates/kargui/src/damage.rs">damage.rs</a> · <a href="crates/kargui/src/cpu_frame.rs">cpu_frame.rs</a></span>
+        </article>
+        <article class="story">
+          <p class="kicker">レイアウト</p><h3>同じ子要素を何度も集め直さない</h3>
+          <p>子の番号や計測済みサイズを複製せず、元のデータを直接読む。行・列やグリッドを組むための一時ベクターを減らした。</p>
+          <p>メインのレイアウト木でスクロール位置だけを補正したら、サイズの再計測ではなく配置だけをやり直す。固定幅・余白の配分・文字の折り返しは既存の規則を維持する。</p>
+          <span class="source"><a href="crates/kargui/src/ui/layout.rs">ui/layout.rs</a> · <a href="crates/kargui/src/ui/draw.rs">ui/draw.rs</a></span>
+        </article>
+        <article class="story">
+          <p class="kicker">フレーム処理</p><h3>閉じた後、使えないボタンに戻さない</h3>
+          <p>ダイアログを開いたボタンが無効になったら、閉じた直後にそこへフォーカスを戻さない。従来は描画後に無効なボタンへ戻す経路があった。</p>
+          <p>新旧の重ね表示を比較するとき、旧状態は描画処理から受け取り、新状態は参照する。フォーカス順のリストを含め、比較のための複製が不要になった。</p>
+          <span class="source"><a href="crates/kargui/src/runtime.rs">runtime.rs</a> · <a href="crates/kargui/src/ui/draw.rs">ui/draw.rs</a></span>
+        </article>
+      </div>
+    </section>
+
+    <section id="results" aria-labelledby="results-title">
+      <div class="section-head"><span class="index">02 / LAB</span><h2 id="results-title">フレームを作るときの割り当てが減った</h2></div>
+      <p class="intro">同じ画面・同じ操作条件で、変更前と変更後の Rust アロケーター呼び出しを比較した。</p>
+      <table>
+        <caption>割り当て・再割り当ての呼び出し回数（1フレームあたり）</caption>
+        <thead><tr><th scope="col">画面</th><th scope="col">変更前</th><th scope="col">変更後</th><th scope="col">削減率</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">ボタン72個</th><td>364</td><td>325</td><td>10.7%</td></tr>
+          <tr><th scope="row">＋ダイアログ内に8個</th><td>437</td><td>385</td><td>11.9%</td></tr>
+        </tbody>
+      </table>
+      <p class="note">フレーム時間、メモリ常駐量、実機でのスクロールの体感速度はこの数値からは分からない。CPU の差分計画・画素描画・OS への転送はこの計測に含まない。</p>
+      <details><summary>測定条件と生データ</summary>
+        <p>変更前は <code>348377a</code>、変更後は同じコミットへの今回の改修。Windows x64、Rust 1.100.1 の開発ビルド、既定の DirectWrite。<code>Harness</code> は 900×640、倍率 1。6個のボタンを持つ行を12行置き、開いたダイアログには4個の行を2行追加した。開始後8フレームをウォームアップとし、その後に入力なしの <code>Harness::frame()</code> を120回実行した。</p>
+        <p>呼び出し元スレッドの <code>alloc</code>・<code>alloc_zeroed</code>・<code>realloc</code> を合算。120フレーム合計は通常画面が <code>43,680 → 39,000</code> 回、ダイアログ付きが <code>52,440 → 46,200</code> 回。再割り当ては要求先のサイズで数え、要求バイトの合計はそれぞれ <code>12,323,160 → 12,081,240</code> と <code>12,788,640 → 12,482,400</code> だった。</p>
+      </details>
+    </section>
+
+    <section id="checks" aria-labelledby="checks-title">
+      <div class="section-head"><span class="index">03 / PROOF</span><h2 id="checks-title">どこまで確かめたか</h2></div>
+      <ul class="checklist">
+        <li><b>変更前に再現：</b>クリップされた背景がスクロール時にずれ、部分描画と全面描画の画素が不一致。ダイアログを閉じた最初のフレームで、無効になった「Open」にフォーカスが戻った。</li>
+        <li><b>変更後に解消：</b>画素の比較とフォーカスの回帰テストが通過。上下スクロール、サイズ変更、サーフェス、ドッキング、グリッド、文字の折り返し、メニュー、読み上げに渡す状態も含め、Windows で DirectWrite 50件、<code>portable-text</code> 51件が通過した。</li>
+        <li><b>呼び出し側：</b>Gallery、Files、Taskbook の3例が <code>cargo check --locked</code> を通過した。</li>
+        <li><b>未確認：</b>Linux・macOS の実機、GPU経路、実際の読み上げソフトや IME の操作、アプリ全体のフレーム時間。</li>
+      </ul>
+    </section>
+
+    <section id="roadmap" aria-labelledby="roadmap-title">
+      <div class="section-head"><span class="index">04 / NEXT</span><h2 id="roadmap-title">次は機能表より、合格ラインを作る</h2></div>
+      <ol class="stages">
+        <li><span class="priority">P0 / 計測</span><h3>誰でも同じ負荷を再現できるようにする</h3><p><a href="tools/bench-work.sh">既存スクリプト</a>が参照する外部パスを解消。タスク帳のスクロール・コード入力・外部サーフェス更新を短いシナリオとして管理する。</p><p><strong>完了条件：</strong>同じ手順でフレームの中央値・p95、割り当て数、再描画面積を比較でき、UI組み立てと描画を切り分けられる。</p></li>
+        <li><span class="priority">P1 / OS 品質</span><h3>IME・アクセシビリティ・拡大率を確認する</h3><p>Windows の NVDA、Linux の Wayland/X11、macOS の Retina を優先。変換確定、Tab 循環、ダイアログを閉じた後、ウィンドウ間のフォーカスを共通シナリオにする。</p><p><strong>完了条件：</strong>OS ごとに対応範囲と失敗した条件を記録し、共通操作は可能な範囲で <a href=".github/workflows/ci.yml">CI</a> に移せる。</p></li>
+        <li><span class="priority">P2 / 内部設計</span><h3>フレーム境界の契約をテストで固定する</h3><p>入力を一度だけ渡し、最終描画と次回のヒットテストが同じレイアウトを参照することを明示する。複数ウィンドウと重ね表示を含むケースを固定してから、OS バックエンドの重複を整理する。</p><p><strong>完了条件：</strong>順序違反が試験台で再現できる。バックエンドの大きな共通化は、その後に判断する。</p></li>
+        <li><span class="priority">P3 / API</span><h3>実アプリの不足から次の機能を選ぶ</h3><p>コードエディターと外部サーフェスの実例で使い勝手を確認する。書式付き編集やアプリ側の多言語化は、複数の実例で必要な契約がそろってから優先度を上げる。</p><p><strong>完了条件：</strong>必要な API が動く例とガイドで説明でき、P0・P1 の合格ラインを保てる。</p></li>
+      </ol>
+    </section>
+  </main>
+  <footer>kargui 開発レビュー｜比較基準 <code>348377a</code> <span aria-hidden="true"> / </span> <a href="README.ja.md">プロジェクト概要</a> <span aria-hidden="true"> / </span> <a href="CHANGELOG.md">変更履歴</a></footer>
+</div>
+</body>
+</html>

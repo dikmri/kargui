@@ -2068,7 +2068,7 @@ pub fn example(f: impl FnOnce(&mut Ui)) {
     let mut tree = crate::ui::Tree::new(crate::runtime::ROOT, 1.0);
     f(&mut Ui::new(&mut rt.cx, &mut tree));
     crate::ui::draw::layout(&mut tree, &mut rt.cx);
-    crate::ui::draw::paint(&tree, &mut rt.cx, &mut rt.draw);
+    drop(crate::ui::draw::paint(&tree, &mut rt.cx, &mut rt.draw));
 }
 
 /// 部品 a の下に部品 t があるか（a 自身を含まない）
@@ -3480,6 +3480,7 @@ mod tests {
         behind: u32,
         /// 部品の行を窓の下の端に置く（浮き出しが上に出るか確かめる）
         bottom: bool,
+        disable_open: bool,
     }
 
     impl App for Layers {
@@ -3499,7 +3500,7 @@ mod tests {
                     }
                     ui.button("Delete");
                 });
-                if ui.button("Open").clicked() {
+                if ui.button("Open").enabled(!self.disable_open).clicked() {
                     self.dialog = true;
                 }
                 if ui.button("Behind").clicked() {
@@ -3587,6 +3588,65 @@ mod tests {
         h.click("Open").click("Cancel");
         assert!(!h.app().dialog);
         assert_eq!(focused_name(&h).as_deref(), Some("Open"));
+    }
+
+    #[test]
+    fn scaled_dialog_keeps_ime_text_and_accessible_focus_in_sync() {
+        use accesskit::Role;
+
+        let (width, height) = (640.0, 480.0);
+        for scale in [1.25, 1.5, 2.0] {
+            let mut h = Harness::with_size(Layers::default(), width, height, scale);
+            let focused = |h: &mut Harness<Layers>, name| {
+                let accesskit::TreeUpdate { nodes, focus, .. } = h.rt.a11y().0;
+                let node = nodes.into_iter().find(|(id, _)| *id == focus).expect("accessible focus has a node").1;
+                assert_eq!(node.label(), Some(name), "scale {scale}");
+                node
+            };
+
+            h.click("Open").ime_compose("ぎゅうにゅう");
+            let update = h.rt.a11y().0;
+            let dialog = update.nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::Dialog).expect("open dialog");
+            assert!(dialog.is_modal(), "scale {scale}");
+            // 題の帯がない窓では、読み上げに渡すダイアログの位置も物理画素で窓の真ん中になる。
+            let bounds = dialog.bounds().expect("dialog bounds");
+            assert!((bounds.x0 + bounds.x1 - f64::from(width * scale)).abs() <= 2.0, "scale {scale}: {bounds:?}");
+            assert!((bounds.y0 + bounds.y1 - f64::from(height * scale)).abs() <= 2.0, "scale {scale}: {bounds:?}");
+
+            let field = focused(&mut h, "Name");
+            assert_eq!(field.role(), Role::TextInput, "scale {scale}");
+            assert_eq!((h.app().name.as_str(), field.value()), ("", Some("")), "scale {scale}");
+            h.ime_commit("牛乳");
+            let field = focused(&mut h, "Name");
+            assert_eq!((h.app().name.as_str(), field.value()), ("牛乳", Some("牛乳")), "scale {scale}");
+
+            // Tab で欄を離れる時は、変換中の文字を元の欄へ確定してから焦点を移す。
+            h.ime_compose("を").press(Key::Tab);
+            focused(&mut h, "OK");
+            assert_eq!(h.app().name, "牛乳を", "scale {scale}");
+            h.press(Key::Tab);
+            focused(&mut h, "Cancel");
+            h.press(Key::Tab);
+            assert_eq!(focused(&mut h, "Name").value(), Some("牛乳を"), "scale {scale}");
+
+            h.press(Key::Escape);
+            assert!(!h.app().dialog, "scale {scale}");
+            assert_eq!(focused(&mut h, "Open").role(), Role::Button, "scale {scale}");
+        }
+    }
+
+    #[test]
+    fn closing_a_dialog_does_not_restore_focus_to_a_disabled_button() {
+        let mut h = Harness::new(Layers::default());
+        h.click("Open");
+        assert_eq!(focused_name(&h).as_deref(), Some("Name"));
+
+        h.app_mut().dialog = false;
+        h.app_mut().disable_open = true;
+        // Check the first frame, before another paint could clear the invalid focus.
+        h.rt.frame(&mut h.app, Vec::new());
+        assert_eq!(h.enabled("Open"), Some(false));
+        assert_eq!(focused_name(&h), None);
     }
 
     /// 折り返す文のあるダイアログ（アプリの「このデータについて」で、閉じるボタンが窓の外へ押し出された）

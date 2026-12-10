@@ -151,28 +151,32 @@ fn fixed_or(size: Size, measured: f32) -> f32 {
 }
 
 pub(crate) fn measure(nodes: &mut [LayoutNode], i: usize) -> (f32, f32) {
-    let children = nodes[i].children.clone();
-    let sizes: Vec<(f32, f32)> = children.iter().map(|&c| measure(nodes, c)).collect();
+    // 子の番号だけ読んでから再帰し、測った大きさは子のノードから読む
+    for k in 0..nodes[i].children.len() {
+        let c = nodes[i].children[k];
+        measure(nodes, c);
+    }
     let n = &nodes[i];
+    let sizes = n.children.iter().map(|&c| nodes[c].measured);
     let gaps = n.gap * sizes.len().saturating_sub(1) as f32;
     let (w, h) = match n.dir {
         Dir::Leaf => n.intrinsic,
-        Dir::Row => (sizes.iter().map(|s| s.0).sum::<f32>() + gaps, sizes.iter().map(|s| s.1).fold(0.0, f32::max)),
-        Dir::Column => (sizes.iter().map(|s| s.0).fold(0.0, f32::max), sizes.iter().map(|s| s.1).sum::<f32>() + gaps),
+        Dir::Row => (sizes.clone().map(|s| s.0).sum::<f32>() + gaps, sizes.map(|s| s.1).fold(0.0, f32::max)),
+        Dir::Column => (sizes.clone().map(|s| s.0).fold(0.0, f32::max), sizes.map(|s| s.1).sum::<f32>() + gaps),
         Dir::Stack => {
             // 位置を決めた子（浮いた物）は、入れ物の大きさに数えない
-            let placed = |k: &usize| nodes[children[*k]].at.is_none();
-            let flow: Vec<(f32, f32)> = (0..sizes.len()).filter(placed).map(|k| sizes[k]).collect();
-            (flow.iter().map(|s| s.0).fold(0.0, f32::max), flow.iter().map(|s| s.1).fold(0.0, f32::max))
+            n.children.iter().map(|&c| &nodes[c]).filter(|c| c.at.is_none()).fold((0.0f32, 0.0f32), |(w, h), c| {
+                (w.max(c.measured.0), h.max(c.measured.1))
+            })
         }
         Dir::List => (0.0, 0.0),
-        Dir::Scroll => (sizes.iter().map(|s| s.0).fold(0.0, f32::max) + n.gutter, sizes.iter().map(|s| s.1).sum::<f32>() + gaps),
+        Dir::Scroll => (sizes.clone().map(|s| s.0).fold(0.0, f32::max) + n.gutter, sizes.map(|s| s.1).sum::<f32>() + gaps),
         Dir::Grid => {
-            let (cw, rh) = grid_tracks(&n.columns, &sizes);
+            let columns = grid_columns(&n.columns);
+            let (cw, rh) = grid_tracks(columns.len(), sizes);
             let gx = n.gap * cw.len().saturating_sub(1) as f32;
             let gy = n.gap * rh.len().saturating_sub(1) as f32;
-            let cw: Vec<f32> = cw.iter().zip(grid_columns(&n.columns, cw.len())).map(|(&m, c)| fixed_or(c, m)).collect();
-            (cw.iter().sum::<f32>() + gx, rh.iter().sum::<f32>() + gy)
+            (cw.iter().zip(columns).map(|(&m, &c)| fixed_or(c, m)).sum::<f32>() + gx, rh.iter().sum::<f32>() + gy)
         }
     };
     let (w, h) = if n.dir == Dir::Leaf { (w, h) } else { (w + 2.0 * n.pad.0, h + 2.0 * n.pad.1) };
@@ -213,17 +217,16 @@ pub(crate) fn measure(nodes: &mut [LayoutNode], i: usize) -> (f32, f32) {
     m
 }
 
-/// 格子の列の決まり（足りない分は Auto）
-fn grid_columns(columns: &[Size], n: usize) -> Vec<Size> {
-    (0..n).map(|k| columns.get(k).copied().unwrap_or(Size::Auto)).collect()
+/// 列の指定が空なら Auto の 1 列
+fn grid_columns(columns: &[Size]) -> &[Size] {
+    if columns.is_empty() { &[Size::Auto] } else { columns }
 }
 
 /// 格子の、列ごとのいちばん広い子の幅と、行ごとのいちばん高い子の高さ
-fn grid_tracks(columns: &[Size], sizes: &[(f32, f32)]) -> (Vec<f32>, Vec<f32>) {
-    let cols = columns.len().max(1);
+fn grid_tracks(cols: usize, sizes: impl ExactSizeIterator<Item = (f32, f32)>) -> (Vec<f32>, Vec<f32>) {
     let rows = sizes.len().div_ceil(cols);
     let (mut cw, mut rh) = (vec![0.0f32; cols], vec![0.0f32; rows]);
-    for (k, s) in sizes.iter().enumerate() {
+    for (k, s) in sizes.enumerate() {
         cw[k % cols] = cw[k % cols].max(s.0);
         rh[k / cols] = rh[k / cols].max(s.1);
     }
@@ -283,11 +286,12 @@ fn cross(size: Size, measured: f32, avail: f32, align: Align) -> (f32, f32) {
 
 pub(crate) fn arrange(nodes: &mut [LayoutNode], i: usize, rect: Rect) {
     nodes[i].rect = rect;
-    let n = nodes[i].clone();
+    let n = &nodes[i];
+    let (len, gap, align) = (n.children.len(), n.gap, n.align);
     // 一部だけ見せる物の子は、元の高さの中に並べる（見せない所は描く時に切り取る）
     let rect = if n.reveal.is_some() { Rect::new(rect.x, rect.y, rect.w, rect.h.max(n.full_h)) } else { rect };
     let inner = Rect::new(rect.x + n.pad.0, rect.y + n.pad.1, (rect.w - 2.0 * n.pad.0).max(0.0), (rect.h - 2.0 * n.pad.1).max(0.0));
-    let gaps = n.gap * n.children.len().saturating_sub(1) as f32;
+    let gaps = gap * len.saturating_sub(1) as f32;
     match n.dir {
         Dir::Leaf => {}
         Dir::Row => {
@@ -295,10 +299,11 @@ pub(crate) fn arrange(nodes: &mut [LayoutNode], i: usize, rect: Rect) {
             let measured: Vec<f32> = n.children.iter().map(|&c| nodes[c].measured.0).collect();
             let lens = distribute(&sizes, &measured, inner.w - gaps);
             let mut x = inner.x;
-            for (k, &c) in n.children.iter().enumerate() {
-                let (at, h) = cross(nodes[c].height, nodes[c].measured.1, inner.h, n.align);
-                arrange(nodes, c, Rect::new(x.round(), inner.y + at, lens[k].round(), h));
-                x += lens[k] + n.gap;
+            for (k, w) in lens.into_iter().enumerate() {
+                let c = nodes[i].children[k];
+                let (at, h) = cross(nodes[c].height, nodes[c].measured.1, inner.h, align);
+                arrange(nodes, c, Rect::new(x.round(), inner.y + at, w.round(), h));
+                x += w + gap;
             }
         }
         Dir::Column | Dir::Scroll => {
@@ -309,14 +314,16 @@ pub(crate) fn arrange(nodes: &mut [LayoutNode], i: usize, rect: Rect) {
             let lens = distribute(&sizes, &measured, avail - gaps);
             let mut y = if n.dir == Dir::Scroll { inner.y - n.offset } else { inner.y };
             let cross_w = if n.dir == Dir::Scroll { (inner.w - n.gutter).max(0.0) } else { inner.w };
-            for (k, &c) in n.children.iter().enumerate() {
-                let (at, w) = cross(nodes[c].width, nodes[c].measured.0, cross_w, n.align);
-                arrange(nodes, c, Rect::new(inner.x + at, y.round(), w, lens[k].round()));
-                y += lens[k] + n.gap;
+            for (k, h) in lens.into_iter().enumerate() {
+                let c = nodes[i].children[k];
+                let (at, w) = cross(nodes[c].width, nodes[c].measured.0, cross_w, align);
+                arrange(nodes, c, Rect::new(inner.x + at, y.round(), w, h.round()));
+                y += h + gap;
             }
         }
         Dir::Stack => {
-            for &c in &n.children {
+            for k in 0..len {
+                let c = nodes[i].children[k];
                 if let Some((x, y)) = nodes[c].at {
                     let w = fixed_or(nodes[c].width, nodes[c].measured.0).min(inner.w);
                     let h = fixed_or(nodes[c].height, nodes[c].measured.1).min(inner.h);
@@ -324,34 +331,37 @@ pub(crate) fn arrange(nodes: &mut [LayoutNode], i: usize, rect: Rect) {
                     arrange(nodes, c, Rect::new((inner.x + x).round(), (inner.y + y).round(), w.round(), h.round()));
                     continue;
                 }
-                let (ax, w) = cross(nodes[c].width, nodes[c].measured.0, inner.w, n.align);
-                let (ay, h) = cross(nodes[c].height, nodes[c].measured.1, inner.h, n.align);
+                let (ax, w) = cross(nodes[c].width, nodes[c].measured.0, inner.w, align);
+                let (ay, h) = cross(nodes[c].height, nodes[c].measured.1, inner.h, align);
                 arrange(nodes, c, Rect::new(inner.x + ax, inner.y + ay, w, h));
             }
         }
         Dir::List => {
-            for &c in &n.children {
-                let y = inner.y + nodes[c].row_index as f32 * n.row_h - n.offset;
-                arrange(nodes, c, Rect::new(inner.x, y.round(), inner.w, n.row_h));
+            let (row_h, offset) = (n.row_h, n.offset);
+            for k in 0..len {
+                let c = nodes[i].children[k];
+                let y = inner.y + nodes[c].row_index as f32 * row_h - offset;
+                arrange(nodes, c, Rect::new(inner.x, y.round(), inner.w, row_h));
             }
         }
         Dir::Grid => {
-            let sizes: Vec<(f32, f32)> = n.children.iter().map(|&c| nodes[c].measured).collect();
-            let (cm, rh) = grid_tracks(&n.columns, &sizes);
-            let cols = cm.len();
-            let gx = n.gap * cols.saturating_sub(1) as f32;
-            let cw = distribute(&grid_columns(&n.columns, cols), &cm, inner.w - gx);
+            let columns = grid_columns(&n.columns);
+            let cols = columns.len();
+            let sizes = n.children.iter().map(|&c| nodes[c].measured);
+            let (cm, rh) = grid_tracks(cols, sizes);
+            let gx = gap * cols.saturating_sub(1) as f32;
+            let cw = distribute(columns, &cm, inner.w - gx);
             let mut y = inner.y;
             for (r, &row_h) in rh.iter().enumerate() {
                 let mut x = inner.x;
                 for (k, &col_w) in cw.iter().enumerate() {
-                    let Some(&c) = n.children.get(r * cols + k) else { break };
-                    let (ax, w) = cross(nodes[c].width, nodes[c].measured.0, col_w, n.align);
+                    let Some(&c) = nodes[i].children.get(r * cols + k) else { break };
+                    let (ax, w) = cross(nodes[c].width, nodes[c].measured.0, col_w, align);
                     let (ay, h) = cross(nodes[c].height, nodes[c].measured.1, row_h, Align::Center);
                     arrange(nodes, c, Rect::new((x + ax).round(), (y + ay).round(), w.round(), h));
-                    x += col_w + n.gap;
+                    x += col_w + gap;
                 }
-                y += row_h + n.gap;
+                y += row_h + gap;
             }
         }
     }
@@ -425,6 +435,17 @@ mod tests {
         // 3 行目は 1 つだけ
         assert_eq!((nodes[5].rect.x, nodes[5].rect.y), (0.0, 80.0));
         assert_eq!(nodes[0].measured, (80.0 + 10.0 + 100.0, 30.0 + 10.0 + 30.0 + 10.0 + 20.0));
+    }
+
+    #[test]
+    fn a_grid_without_column_specs_uses_one_auto_column() {
+        let mut nodes = vec![LayoutNode::new(Dir::Grid), leaf(30.0, 10.0), leaf(50.0, 20.0)];
+        nodes[0].children = vec![1, 2];
+        nodes[0].gap = 5.0;
+        layout(&mut nodes, 0, Rect::new(0.0, 0.0, 200.0, 100.0));
+        assert_eq!(nodes[0].measured, (50.0, 35.0));
+        assert_eq!(nodes[1].rect, Rect::new(0.0, 0.0, 50.0, 10.0));
+        assert_eq!(nodes[2].rect, Rect::new(0.0, 15.0, 50.0, 20.0));
     }
 
     #[test]
