@@ -8143,13 +8143,16 @@ impl<'u> List<'u, '_> {
             if let (Some(at), true) = (focused, count > 0) {
                 let start = sel.unwrap_or(at.min(count - 1));
                 let mut next = start;
+                let mut jump_to_edge = false;
                 for e in std::mem::take(&mut cx.keys) {
                     if let Event::Key { key, .. } = e {
                         next = match key {
                             Key::Up => next.saturating_sub(1),
                             Key::Down => (next + 1).min(count - 1),
-                            Key::Home => 0,
-                            Key::End => count - 1,
+                            Key::Home | Key::End => {
+                                jump_to_edge = true;
+                                if key == Key::Home { 0 } else { count - 1 }
+                            }
                             _ => next,
                         };
                     }
@@ -8164,7 +8167,8 @@ impl<'u> List<'u, '_> {
                         }
                     }
                 }
-                if next != start {
+                // Home/End は選んだ行が同じでも、ホイールで画面外に動かした行をもう一度見せる。
+                if next != start || jump_to_edge {
                     sel = Some(next);
                     cx.focus = Some(row_id(next));
                     let (rh, view) = (row_h / scale, view_h / scale);
