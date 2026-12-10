@@ -37,6 +37,9 @@ pub(crate) struct Plan {
     /// (範囲, 上へずらす画素数)
     pub blits: Vec<(IRect, i32)>,
     pub damage: Vec<IRect>,
+    /// ラスターに渡す矩形の面積の合計。矩形の重なりは塗る回数分を数える。
+    #[cfg(all(test, feature = "frame-bench"))]
+    pub damage_pixels: u64,
 }
 
 /// 描き直す範囲の合計がこの割合を超えたら、全体を描き直す
@@ -69,12 +72,9 @@ fn combine(acc: &mut u64, h: u64) {
     *acc = (acc.rotate_left(7) ^ h).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 }
 
-/// 一様な背景（不透明で角が丸くなく、範囲を覆う塗りつぶし）か。ずらしても崩れない
-fn is_uniform_cover(q: &crate::paint::Quad, clip: IRect) -> bool {
-    !q.is_glyph() && q.image_index().is_none() && q.surface_index().is_none() && q.color[3] >= 1.0 && q.extra[0] <= 0.0 && {
-        let r = IRect::covering(q.bounds());
-        r.x <= clip.x && r.y <= clip.y && r.right() >= clip.right() && r.bottom() >= clip.bottom()
-    }
+/// An opaque rectangular fill is invariant under a blit if its visible area covers the viewport.
+fn is_opaque_fill(q: &crate::paint::Quad) -> bool {
+    !q.is_glyph() && q.image_index().is_none() && q.surface_index().is_none() && q.color[3] >= 1.0 && q.extra[0] <= 0.0
 }
 
 /// 外の絵の面の、窓の範囲 r（物理ピクセル）に描く所の書いた番号。面でなければ 0。
@@ -162,7 +162,7 @@ pub(crate) fn summarize(list: &DrawList, size: (i32, i32)) -> Summary {
                 let Some(r) = IRect::covering(q.bounds()).intersect(&layer.clip).and_then(|r| r.intersect(&clip)) else {
                     continue;
                 };
-                if li < fi && is_uniform_cover(q, clip) {
+                if li < fi && r == clip && is_opaque_fill(q) {
                     continue;
                 }
                 sticky.push(r);
@@ -181,15 +181,13 @@ pub(crate) fn plan(prev: &Summary, cur: &Summary) -> Plan {
     let mut p = Plan::default();
 
     // 1) 層の外: 要約の違うタイルを、行ごとに横につないで描き直す
-    let mut tiles: Vec<(i32, i32)> = prev
+    let mut tiles: Vec<(i32, i32)> = cur
         .tiles
-        .keys()
-        .chain(cur.tiles.keys())
-        .filter(|k| prev.tiles.get(k) != cur.tiles.get(k))
-        .copied()
+        .iter()
+        .filter_map(|(k, v)| (prev.tiles.get(k) != Some(v)).then_some(*k))
+        .chain(prev.tiles.keys().copied().filter(|k| !cur.tiles.contains_key(k)))
         .collect();
     tiles.sort_by_key(|&(x, y)| (y, x));
-    tiles.dedup();
     let mut i = 0;
     while i < tiles.len() {
         let (x0, y) = tiles[i];
@@ -226,8 +224,7 @@ pub(crate) fn plan(prev: &Summary, cur: &Summary) -> Plan {
                     // 絵と一緒にずれた先（前の位置から dy だけ上）も描き直す。ここを描き直さないと、
                     // 古いつまみの絵がずれた先に残る（2026-11-21 につまみが何個も出た原因）
                     let moved = ps.sticky.iter().filter_map(|r| IRect::new(r.x, r.y - dy, r.w, r.h).intersect(&clip));
-                    let all: Vec<IRect> = ps.sticky.iter().chain(cs.sticky.iter()).copied().chain(moved).collect();
-                    for r in all {
+                    for r in ps.sticky.iter().chain(&cs.sticky).copied().chain(moved) {
                         if !p.damage.contains(&r) {
                             p.damage.push(r);
                         }
@@ -264,6 +261,10 @@ pub(crate) fn plan(prev: &Summary, cur: &Summary) -> Plan {
     let area: i64 = p.damage.iter().map(|r| r.w as i64 * r.h as i64).sum();
     if area as f32 > window.w as f32 * window.h as f32 * FULL_RATIO {
         return Plan { full: true, ..Default::default() };
+    }
+    #[cfg(all(test, feature = "frame-bench"))]
+    {
+        p.damage_pixels = area as u64;
     }
     p
 }
@@ -374,6 +375,40 @@ mod tests {
         assert!(p.damage.contains(&IRect::new(200, 100, 20, 20)), "{:?}", p.damage);
         // 絵と一緒に上へ 20 画素ずれた先（古い重なりの絵が残る所）も描き直す
         assert!(p.damage.contains(&IRect::new(200, 80, 20, 20)), "{:?}", p.damage);
+    }
+
+    #[test]
+    fn scrolling_does_not_shift_a_clipped_background() {
+        let window = IRect::new(0, 0, W, H);
+        let viewport = IRect::new(40, 64, 96, 128);
+        let background = rgb(0x000000);
+        let frame = |offset: i32| {
+            let mut list = DrawList::default();
+            list.begin(window);
+            list.push_clip(IRect::new(0, 112, W, 32));
+            list.fill(window.to_rect(), rgb(0xffffff), 0.0);
+            list.pop_clip();
+            list.push_scroll(viewport, 1, offset);
+            list.fill(Rect::new(60.0, (96 - offset) as f32, 16.0, 80.0), rgb(0xff0000), 0.0);
+            list.pop_clip();
+            list.finish();
+            list
+        };
+        let (prev, cur) = (frame(0), frame(12));
+        let p = plan(&sum(&prev), &sum(&cur));
+        assert_eq!(p.blits, vec![(viewport, 12)]);
+        let mut partial = vec![0; (W * H) as usize];
+        let mut canvas = crate::raster::Canvas { px: &mut partial, width: W, height: H };
+        canvas.draw(&prev, &[], 0, window, background);
+        for (r, dy) in p.blits {
+            canvas.scroll_up(r, dy);
+        }
+        for r in p.damage {
+            canvas.draw(&cur, &[], 0, r, background);
+        }
+        let mut full = vec![0; (W * H) as usize];
+        crate::raster::Canvas { px: &mut full, width: W, height: H }.draw(&cur, &[], 0, window, background);
+        assert!(partial == full, "the clipped background must stay fixed during the blit");
     }
 
     #[test]

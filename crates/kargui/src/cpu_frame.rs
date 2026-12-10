@@ -15,6 +15,9 @@ pub(crate) struct CpuFrame {
     pub present: Vec<IRect>,
     /// 記録用の説明
     pub mode: String,
+    /// ラスターで塗る面積の合計（画素の移動や画面への転送は含まない）。
+    #[cfg(all(test, feature = "frame-bench"))]
+    pub repainted_pixels: u64,
 }
 
 /// px（前のフレームの絵）を今の一覧に合わせて描き直す。full なら全部描き直す
@@ -30,10 +33,12 @@ pub(crate) fn draw(
     full: bool,
 ) -> CpuFrame {
     let summary = damage::summarize(list, (width, height));
-    let plan = damage::plan(prev, &summary);
+    let plan = if full { damage::Plan { full: true, ..Default::default() } } else { damage::plan(prev, &summary) };
+    #[cfg(all(test, feature = "frame-bench"))]
+    let repainted_pixels = if plan.full { width as u64 * height as u64 } else { plan.damage_pixels };
     let mut canvas = Canvas { px, width, height };
     let mut present = Vec::new();
-    let mode = if full || plan.full {
+    let mode = if plan.full {
         let all = IRect::new(0, 0, width, height);
         canvas.draw(list, &atlas.pixels, atlas.size, all, background);
         present.push(all);
@@ -51,5 +56,11 @@ pub(crate) fn draw(
         }
         format!("blits={} damage={}", plan.blits.len(), plan.damage.len())
     };
-    CpuFrame { summary, present, mode }
+    CpuFrame {
+        summary,
+        present,
+        mode,
+        #[cfg(all(test, feature = "frame-bench"))]
+        repainted_pixels,
+    }
 }

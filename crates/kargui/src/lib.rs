@@ -24,6 +24,8 @@ mod color;
 mod cpu_frame;
 mod date;
 mod file_dialog;
+#[cfg(all(test, feature = "frame-bench"))]
+mod frame_bench;
 mod damage;
 #[cfg(windows)]
 mod gdi;

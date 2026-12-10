@@ -28,6 +28,18 @@ jobs:
         run: cargo test --locked --workspace --exclude kargui-spike
       - name: Tests (portable text, the same path as Linux and macOS)
         run: cargo test --locked -p kargui --features portable-text --lib
+      - name: Exercise the native Windows UI Automation bridge
+        shell: powershell
+        run: |
+          cargo build --locked -p taskbook-kargui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tools\ci\windows-uia.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-uia
+          path: logs/windows-uia
+          if-no-files-found: ignore
       - name: Documentation checks
         run: cargo run --locked -p xtask -- check
       # docs.rs に載る説明を、注意（壊れたリンクなど）なしで作れるか
@@ -47,6 +59,54 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Tests
         run: cargo test --locked -p kargui
+
+  linux-window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Headless displays, Japanese fonts and fontconfig
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk libfontconfig1-dev pkg-config libxkbcommon-x11-0 weston xvfb xauth x11-xserver-utils
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build Taskbook
+        id: taskbook
+        run: cargo build --locked -p taskbook-kargui
+      - name: Wayland window at 2×
+        shell: bash
+        run: |
+          mkdir -p linux-window
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export WAYLAND_DISPLAY=kargui-ci
+          weston --backend=headless --shell=kiosk --renderer=pixman --socket="$WAYLAND_DISPLAY" --width=1024 --height=768 --scale=2 --no-config --idle-time=0 >linux-window/weston.log 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
+          for ((i=0; i<100; i++)); do
+            [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+            kill -0 "$compositor" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+            cat linux-window/weston.log >&2
+            exit 1
+          fi
+          bash tools/ci/linux-window.sh wayland target/debug/taskbook-kargui linux-window/wayland.log 2
+      - name: X11 window at 1.5×
+        if: ${{ !cancelled() && steps.taskbook.outcome == 'success' }}
+        run: |
+          mkdir -p linux-window
+          xvfb-run -a -s '-screen 0 1920x1080x24' bash -e -c '
+            printf "Xft.dpi: 144\n" | xrdb -retain -merge
+            bash tools/ci/linux-window.sh x11 target/debug/taskbook-kargui linux-window/x11.log 1.5
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-window
+          path: linux-window
+          if-no-files-found: ignore
 
   macos:
     runs-on: macos-latest
@@ -199,6 +259,8 @@ jobs:
           ls -la shots
           # どれかが止まったら、ほかの確かめを全部走らせてから、この段を失敗にする
           if [ -n "$fails" ]; then echo "::error::stopped:$fails"; exit 1; fi
+      - name: Check native AX and secondary window evidence
+        run: bash tools/ci/check-macos-window.sh shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

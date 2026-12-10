@@ -267,7 +267,8 @@ pub(crate) fn layout(tree: &mut Tree, cx: &mut Context) {
         }
     }
     if clamped {
-        layout::layout(&mut tree.layout, 0, window);
+        // スクロール位置は大きさに影響しないので、並べ直すだけでよい
+        layout::arrange(&mut tree.layout, 0, window);
     }
     // 頼まれた部品を、いちばん近いスクロールの入れ物の上端へ持ってくる（重ねて出す物の中の部品は、置いてから）
     let mut overlay_target = None;
@@ -276,7 +277,7 @@ pub(crate) fn layout(tree: &mut Tree, cx: &mut Context) {
             if in_overlay[t] {
                 overlay_target = Some(t);
             } else if bring_into_view(tree, cx, t) {
-                layout::layout(&mut tree.layout, 0, window);
+                layout::arrange(&mut tree.layout, 0, window);
             }
         }
     place_overlays(tree, cx, window, overlay_target);
@@ -470,8 +471,8 @@ struct Painter<'a> {
     toolbar: bool,
 }
 
-/// 画面の木を描く。次のフレームの当たり判定の情報を cx.prev に入れる
-pub(crate) fn paint(tree: &Tree, cx: &mut Context, d: &mut DrawList) {
+/// 画面の木を描き、当たり判定を cx.prev に入れる。焦点の切り替えに使う前の重ね表示を返す
+pub(crate) fn paint(tree: &Tree, cx: &mut Context, d: &mut DrawList) -> Vec<OverlayInfo> {
     let window = IRect::new(0, 0, cx.width as i32, cx.height as i32);
     d.begin(window);
     cx.caret = None;
@@ -491,13 +492,13 @@ pub(crate) fn paint(tree: &Tree, cx: &mut Context, d: &mut DrawList) {
         p.outline(window.to_rect(), color, line);
     }
     p.d.finish();
-    let prev = std::mem::take(&mut p.prev);
-    cx.prev = prev;
+    let before = std::mem::replace(&mut p.cx.prev, p.prev).overlays;
     // 焦点のある部品が押せなくなったら、焦点を外す（Enter や Space が効かないように）
     if let Some(f) = cx.focus.filter(|f| cx.prev.disabled.contains(f)) {
         cx.focus = None;
         crate::log::event("focus.lost", &format!("target={:x}", f.0), "disabled");
     }
+    before
 }
 
 /// 2 つの色の間の色（p が 0 なら a、1 なら b）
