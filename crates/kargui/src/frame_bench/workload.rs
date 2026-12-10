@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::search_screen::{Design, SearchDemo};
 use crate::input::Event;
 use crate::runtime::Runtime;
 use crate::{App, IRect, Key, Mods, Size, Surface, Ui};
@@ -58,16 +59,20 @@ pub(super) enum Scenario {
     ListScroll,
     CodeInput,
     SurfacePatch,
+    SearchScroll(Design),
 }
 
 impl Scenario {
     pub(super) const ALL: [Self; 3] = [Self::ListScroll, Self::CodeInput, Self::SurfacePatch];
+    pub(super) const DESIGNS: [Self; 2] = [Self::SearchScroll(Design::Before), Self::SearchScroll(Design::After)];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::ListScroll => "list_scroll",
             Self::CodeInput => "code_input",
             Self::SurfacePatch => "surface_patch",
+            Self::SearchScroll(Design::Before) => "search_scroll_before",
+            Self::SearchScroll(Design::After) => "search_scroll_after",
         }
     }
 
@@ -94,9 +99,13 @@ impl Scenario {
                 });
                 Fixture::Surface(surface)
             }
+            Self::SearchScroll(design) => Fixture::SearchScroll {
+                app: SearchDemo::new(design),
+                pointer: (rt.cx.width / 2.0, rt.cx.height * 0.75),
+            },
         });
         rt.frame(&mut workload, Vec::new());
-        if let Fixture::List { pointer: (x, y), .. } = &workload.0 {
+        if let Fixture::List { pointer: (x, y), .. } | Fixture::SearchScroll { pointer: (x, y), .. } = &workload.0 {
             assert!(rt.cx.prev.lists.iter().any(|list| list.rect.contains(*x, *y)), "wheel position missed the list");
         }
         workload
@@ -109,12 +118,13 @@ enum Fixture {
     List { rows: Vec<String>, pointer: (f32, f32) },
     Code { source: String, focus_once: bool },
     Surface(Surface),
+    SearchScroll { app: SearchDemo, pointer: (f32, f32) },
 }
 
 impl Workload {
     pub(super) fn step(&mut self, index: usize) -> Vec<Event> {
         match &self.0 {
-            Fixture::List { pointer: (x, y), .. } => {
+            Fixture::List { pointer: (x, y), .. } | Fixture::SearchScroll { pointer: (x, y), .. } => {
                 let down = index % (2 * WHEEL_HALF_CYCLE) < WHEEL_HALF_CYCLE;
                 let dy = if down { WHEEL_STEP } else { -WHEEL_STEP };
                 vec![Event::Wheel { x: *x, y: *y, dy: dy as f32 }]
@@ -133,7 +143,7 @@ impl Workload {
 
     pub(super) fn validate(&self, rt: &Runtime, index: usize) {
         match &self.0 {
-            Fixture::List { .. } => {
+            Fixture::List { .. } | Fixture::SearchScroll { .. } => {
                 let cycle = 2 * WHEEL_HALF_CYCLE;
                 let phase = index % cycle + 1;
                 let expected = phase.min(cycle - phase) as i32 * WHEEL_STEP;
@@ -182,6 +192,7 @@ impl App for Workload {
                 ui.heading("Preview");
                 ui.surface(surface).width(Size::Fixed(SURFACE_WIDTH as f32)).height(Size::Fixed(SURFACE_HEIGHT as f32));
             }
+            Fixture::SearchScroll { app, .. } => app.view(ui),
         }
     }
 }

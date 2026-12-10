@@ -7345,6 +7345,52 @@ mod tests {
         assert_eq!(h.app().sort, Some((1, true)));
     }
 
+    #[test]
+    fn table_text_matches_custom_label_cells_in_a_narrow_mixed_table() {
+        struct Mixed { text_cells: bool, checked: bool }
+
+        impl App for Mixed {
+            fn view(&mut self, ui: &mut Ui) {
+                use crate::ui::TableColumn;
+                let columns = [TableColumn::new("Name").fill(), TableColumn::new("Value").width(55.0).right(), TableColumn::new("Done").width(52.0)];
+                ui.table(&columns, 2, 24.0).show(|row, i| {
+                    for text in ["Long name to clip at the edge of the cell", ["123456789012", "9"][i]] {
+                        if self.text_cells {
+                            row.text(text);
+                        } else {
+                            row.cell(|ui| { ui.label(text); });
+                        }
+                    }
+                    row.cell(|ui| {
+                        if i == 0 {
+                            ui.checkbox(&mut self.checked, "").label("Done here");
+                        }
+                    });
+                });
+            }
+        }
+
+        let mut plain = Harness::with_size(Mixed { text_cells: true, checked: false }, 230.0, 180.0, 1.25);
+        let mut custom = Harness::with_size(Mixed { text_cells: false, checked: false }, 230.0, 180.0, 1.25);
+        let cell_labels = |h: &Harness<Mixed>| {
+            let nodes: std::collections::HashMap<_, _> = a11y::build(&h.rt.tree, &h.rt.cx, "t", &mut std::collections::HashSet::new()).update.nodes.into_iter().collect();
+            let mut cells: Vec<_> = nodes.values().filter_map(|n| {
+                let column = n.column_index()?;
+                let child = nodes.get(n.children().first()?)?;
+                (n.role() == accesskit::Role::Cell && child.role() == accesskit::Role::Label)
+                    .then(|| (column, n.bounds().unwrap(), child.value().unwrap().to_owned(), child.bounds().unwrap()))
+            }).collect();
+            cells.sort_by(|a, b| a.1.y0.total_cmp(&b.1.y0).then(a.0.cmp(&b.0)));
+            cells
+        };
+        assert_eq!(cell_labels(&plain).len(), 4);
+        assert_eq!(cell_labels(&plain), cell_labels(&custom));
+        assert!(plain.render().pixels == custom.render().pixels, "text clips and aligns like a custom label");
+        plain.click("Done here");
+        custom.click("Done here");
+        assert!(plain.app().checked && custom.app().checked);
+    }
+
     /// 日付の選択の見本
     #[derive(Default)]
     struct Due {

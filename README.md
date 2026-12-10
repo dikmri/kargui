@@ -173,6 +173,23 @@ The command uses a dedicated optimized profile. It does not measure OS presentat
 rendering, or external pixel production. It does not measure app startup or end-to-end latency and
 is not directly comparable to the real-window numbers above.
 
+To compare a recreation of the original search screen (`before`) with the redesign (`after`):
+
+```sh
+cargo run --locked --profile frame-bench -p kargui --example design_compare -- --design before
+cargo run --locked --profile frame-bench -p kargui --example design_compare -- --design after
+cargo design-bench
+```
+
+Both layouts use a 560×360 client area and a 24-logical-pixel row height, with up to the first 200
+of the 500 `Group 42` matches in the same 50,000 records. The headers and controls take up different
+amounts of space, so the number of rows visible at once can differ.
+`cargo design-bench` drives the same scroll sequence and records results in `target/kargui-design-bench.json`.
+On Windows, build the example in the same profile and run `tools/design-compare.ps1` in Windows
+PowerShell for screenshots, time to first presentation, and idle private bytes. Startup timing
+runs from app entry to the first presentation callback,
+not to display scan-out.
+
 ## Status and next steps
 
 0.1 was the first release. 0.2 added the widgets and mechanisms most everyday desktop apps need,

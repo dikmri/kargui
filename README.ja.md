@@ -147,6 +147,21 @@ NVDA・Orca・VoiceOver では、部品の名前と役割、ダイアログ内�
 最適化付きの計測専用プロファイルを使う。OS の画面転送・待ち時間・GPU・外部の絵を作る処理は測らない。
 実アプリの起動時間や表示遅延を測るものではなく、上の実機計測とは比較しない。
 
+検索画面の見た目を比較するには、次のコマンドで比較元の再現（`before`）と試作（`after`）を開ける。
+両方とも 560×360 の表示領域で行高を 24 論理ピクセルに揃え、50,000 件中 `Group 42` に一致する 500 件から先頭 200 件を表示対象にする。
+見出しや操作欄の高さが異なるため、一度に見える行数は異なる。
+
+```sh
+cargo run --locked --profile frame-bench -p kargui --example design_compare -- --design before
+cargo run --locked --profile frame-bench -p kargui --example design_compare -- --design after
+cargo design-bench
+```
+
+`cargo design-bench` は両画面に同じスクロール操作を送り、`target/kargui-design-bench.json` に結果を保存する。
+ウィンドウごとの計測は別に行う。Windows では例を同じプロファイルでビルドした後、
+`tools/design-compare.ps1` を Windows PowerShell で実行すると、両方の窓の写真・初回提示までの時間・
+待機時のプライベートバイトを記録できる。処理時間はアプリの開始から初回提示の通知までで、画面の走査完了ではない。
+
 ## 今の状態と今後
 
 0.1 は最初の版。0.2 で、ふつうのデスクトップアプリに要る部品と仕組みの多くを足し、0.3 で Linux でも動くようにし、0.4 でドッキングと、題の帯・トレイ・通知・ハイコントラスト・既定のアイコンを足し、0.5 で macOS でも動くようにし、kargui が自分で出す文字を英語か日本語にし、長い文字の入力欄を速くした。0.6 では、実際のアプリ（コードエディターとウェブブラウザー）を書いて足りなかった物を足した。コード用の入力欄、閉じるボタン付きのタブ、kargui の外で描いた絵（動画・ウェブページ）を出す面、全画面、記号のキーの近道である（変わった所と、前の版から上げる時に直す所は [CHANGELOG.md](CHANGELOG.md)）。確かめとして、メモ帳・家計簿・ファイルの閲覧の 3 本を kargui だけで書き（`examples/notepad`・`examples/expenses`・`examples/files`）、書いて見つかった不足は kargui の側で直した。`examples/gallery` は、部品を 1 つずつページに分けて見せる。足すたびに、同じ道具で軽さが保たれているかを測る。
