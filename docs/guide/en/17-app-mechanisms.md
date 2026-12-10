@@ -1,5 +1,5 @@
-<!-- source: ja/17-app-mechanisms.md fnv=496e6c87daef2ce2 -->
-<!-- covers: Ui::file_dialog Ui::chosen_files Ui::chosen_file Ui::file_dialog_cancelled FileDialog::open FileDialog::save FileDialog::multiple FileDialog::title FileDialog::filter FileDialog::file_name FileDialog::folder FileDialog::is_save FileDialog::allows_multiple App::close_requested Ui::quit Harness::file_dialog_key Harness::file_dialog Harness::choose_files Harness::cancel_file_dialog Harness::request_close Harness::is_closed sig=7e9d34a5ac6cda9a -->
+<!-- source: ja/17-app-mechanisms.md fnv=821530b493422d12 -->
+<!-- covers: Ui::file_dialog Ui::chosen_files Ui::chosen_file Ui::file_dialog_cancelled FileDialog::open FileDialog::save FileDialog::multiple FileDialog::title FileDialog::filter FileDialog::file_name FileDialog::folder FileDialog::is_save FileDialog::allows_multiple App::close_requested Ui::quit Harness::file_dialog_key Harness::file_dialog Harness::choose_files Harness::cancel_file_dialog Harness::request_close Harness::is_closed Ui::set_appearance Appearance::light_theme Appearance::dark_theme Appearance::border_width Appearance::corner_radius sig=fdd666c613227b1c -->
 # App mechanisms
 
 ## Dialogs to open and save files
@@ -205,6 +205,35 @@ impl App for Timer {
 - On Windows, the first notification registers the app's name (`Options::title`) for the user in the registry (`HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<program file name>`); the toast shows this name. Clicks reach the app while it runs; clicking an old notification in the notification center after the app ended does nothing.
 - On Linux, notifications show on desktops with org.freedesktop.Notifications, such as GNOME, KDE, mako and dunst. Whether buttons show depends on the notification service.
 - On macOS, notifications need an `.app` bundle (an `Info.plist` with `CFBundleIdentifier`), and the first notification asks the user for permission. Run as a plain program (such as with `cargo run`), nothing is shown and the log says `notify.unavailable`.
+
+## Widget appearance
+
+Use `ui.set_appearance` to change the colors, border width and corner radius of standard widgets in that window. Call it at the start of the view, before adding widgets. This does not change their layout, size, clickable areas, or how they work with a keyboard or screen reader.
+
+```rust
+use kargui::{Appearance, Theme, rgb};
+
+let appearance = Appearance::default()
+    .light_theme(Theme { accent: rgb(0x613b9c), ..Theme::light() })
+    .dark_theme(Theme { accent: rgb(0xc8a9f9), ..Theme::dark() })
+    .border_width(2.0)
+    .corner_radius(10.0);
+
+# kargui::test::example(|ui| {
+ui.set_appearance(&appearance);
+ui.card(|ui| {
+    ui.button("Save").primary();
+});
+# });
+```
+
+- Outside high contrast, the window uses the palette that matches its light or dark mode. If you do not set that palette, it uses kargui's palette. If you do not set a border width or corner radius, each widget keeps its default.
+- Width and radius are in logical pixels. `border_width(0.0)` removes ordinary borders, not focus indicators. `corner_radius(0.0)` gives square corners. Negative values become zero; infinity and NaN leave the setting unspecified.
+- While high contrast is on, whether from the system setting or `Options::high_contrast`, the high contrast palette, borders and corners take precedence.
+- The appearance stays set across frames. To restore all defaults, call `ui.set_appearance(&Appearance::default())`. Other windows do not inherit it; set it in each window where you want it.
+- This does not affect system-drawn title bars and dialogs or what you draw yourself with `Canvas` or `Surface`. To use the window's palette in your own drawing, read the colors from `ui.theme()`.
+
+From the repository root, run `cargo run -p kargui --example appearance_preview` to compare the default, rounded, square, Iced-inspired, and Slint Fluent-inspired styles without losing the text you entered. The latter two are made with kargui widgets; they do not require Iced or Slint. Pass `-- --style slint --dark` to start in the dark Slint-inspired style, for example.
 
 ## High contrast
 

@@ -102,7 +102,7 @@ pub use locale::Locale;
 pub use log::set_logger;
 pub use surface::{Cursor, PointerButton, Surface, SurfaceEvent};
 pub use text::Font;
-pub use theme::Theme;
+pub use theme::{Appearance, Theme};
 pub use ui::{Align, Id, Size, SliderValue, Ui};
 pub use ui::dock::{Dock, DockSide, DockTo};
 pub use ui::notify::{Notification, NotificationAction};

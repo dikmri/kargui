@@ -1,4 +1,4 @@
-<!-- covers: Ui::file_dialog Ui::chosen_files Ui::chosen_file Ui::file_dialog_cancelled FileDialog::open FileDialog::save FileDialog::multiple FileDialog::title FileDialog::filter FileDialog::file_name FileDialog::folder FileDialog::is_save FileDialog::allows_multiple App::close_requested Ui::quit Harness::file_dialog_key Harness::file_dialog Harness::choose_files Harness::cancel_file_dialog Harness::request_close Harness::is_closed sig=7e9d34a5ac6cda9a -->
+<!-- covers: Ui::file_dialog Ui::chosen_files Ui::chosen_file Ui::file_dialog_cancelled FileDialog::open FileDialog::save FileDialog::multiple FileDialog::title FileDialog::filter FileDialog::file_name FileDialog::folder FileDialog::is_save FileDialog::allows_multiple App::close_requested Ui::quit Harness::file_dialog_key Harness::file_dialog Harness::choose_files Harness::cancel_file_dialog Harness::request_close Harness::is_closed Ui::set_appearance Appearance::light_theme Appearance::dark_theme Appearance::border_width Appearance::corner_radius sig=fdd666c613227b1c -->
 # アプリの仕組み
 
 ## ファイルを開く・保存するダイアログ
@@ -204,6 +204,35 @@ impl App for Timer {
 - Windows では、最初の通知の時に、アプリの名前（`Options::title`）を利用者ごとのレジストリ（`HKEY_CURRENT_USER\Software\Classes\AppUserModelId\実行ファイルの名前`）に書いて登録します。トーストの上には、この名前が出ます。押した答えは、アプリが動いている間だけ届きます。アプリが終わった後に、通知センターに残った通知を押しても何も起きません。
 - Linux では、GNOME・KDE・mako・dunst など、org.freedesktop.Notifications を持つデスクトップに出ます。ボタンを出すかどうかは、通知の係によります。
 - macOS では、アプリが .app の束（`CFBundleIdentifier` の入った `Info.plist`）の時だけ通知を出せます。最初の通知の時に、OS が利用者に許可を聞きます。`cargo run` などで束にせずに動かすと何も出ず、記録に `notify.unavailable` が出ます。
+
+## 部品の見た目
+
+`ui.set_appearance` で、その窓の標準の部品の配色、縁の太さ、角の丸みを変えられます。ビューの先頭で、部品を置く前に呼びます。並べ方や大きさ、クリックできる範囲、キーボードや読み上げソフトでの操作は変わりません。
+
+```rust
+use kargui::{Appearance, Theme, rgb};
+
+let appearance = Appearance::default()
+    .light_theme(Theme { accent: rgb(0x613b9c), ..Theme::light() })
+    .dark_theme(Theme { accent: rgb(0xc8a9f9), ..Theme::dark() })
+    .border_width(2.0)
+    .corner_radius(10.0);
+
+# kargui::test::example(|ui| {
+ui.set_appearance(&appearance);
+ui.card(|ui| {
+    ui.button("保存").primary();
+});
+# });
+```
+
+- ハイコントラストでない時は、窓の明暗に合った配色を使います。その配色を指定しなければ kargui の配色、縁の太さや角の丸みを指定しなければ部品ごとの既定の見た目になります。
+- 太さと丸みは論理ピクセルで指定します。`border_width(0.0)` は通常の縁を消しますが、フォーカスを示す印は消しません。`corner_radius(0.0)` は角を丸めません。負の値は 0、無限大や NaN は指定なしとして扱います。
+- ハイコントラストが有効な間は、OS の設定で有効になった場合も `Options::high_contrast` で指定した場合も、配色・縁・角はハイコントラストの見た目を優先します。
+- 指定は次のフレーム以降にも残ります。すべて既定に戻すには `ui.set_appearance(&Appearance::default())` を呼びます。ほかの窓には伝わらないので、開いた別の窓でも使うには、その窓で指定します。
+- OS が描く題の帯やダイアログ、`Canvas` や `Surface` で自分で描くものには適用されません。自分で描く時に窓の配色を使いたければ、`ui.theme()` から色を読めます。
+
+リポジトリのルートで `cargo run -p kargui --example appearance_preview` を実行すると、入力した内容を保ったまま、既定・丸角・四角・Iced 風・Slint Fluent 風の 5 種類を切り替えられます。Iced 風と Slint Fluent 風にも kargui の部品を使っており、別のライブラリは不要です。例えば `-- --style slint --dark` を付けると、暗色の Slint Fluent 風で起動します。
 
 ## ハイコントラスト
 

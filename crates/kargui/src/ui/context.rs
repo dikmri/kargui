@@ -10,7 +10,7 @@ use crate::geom::Rect;
 use crate::input::{A11yAction, Event, Key, Mods};
 use crate::log;
 use crate::text::Text;
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 use crate::ui::{Id, OverlayKind};
 use crate::ime::{Clauses, ImeField};
 use crate::ui::edit::EditState;
@@ -371,6 +371,7 @@ pub(crate) struct Context {
     pub height: f32,
     pub dark: bool,
     pub theme: Theme,
+    pub appearance: Appearance,
     /// ハイコントラストで描いている（OS の設定か Options::high_contrast）
     pub high_contrast: bool,
     /// OS のハイコントラストの設定と、OS がくれた色（Windows だけ）
@@ -596,6 +597,7 @@ impl Context {
             height: 0.0,
             dark,
             theme: crate::theme::theme_for(dark, crate::theme::option() == Some(true), None),
+            appearance: Appearance::default(),
             high_contrast: crate::theme::option() == Some(true),
             os_high_contrast: false,
             system_colors: None,
@@ -726,6 +728,13 @@ impl Context {
         }
     }
 
+    pub fn set_appearance(&mut self, appearance: &Appearance) {
+        if &self.appearance != appearance {
+            self.appearance.clone_from(appearance);
+            self.apply_theme();
+        }
+    }
+
     /// OS のハイコントラストの設定が変わった（窓の処理が起動の時と、設定が変わった時に入れる）。変わったら true
     pub fn set_system_high_contrast(&mut self, on: bool, colors: Option<crate::theme::SystemColors>) -> bool {
         if (on, colors) == (self.os_high_contrast, self.system_colors) {
@@ -743,7 +752,9 @@ impl Context {
         // OS の色は、OS がハイコントラストの時だけ使う（アプリが強制した時は kargui の配色）
         let system = if self.os_high_contrast { self.system_colors.as_ref() } else { None };
         self.high_contrast = hc;
-        self.theme = crate::theme::theme_for(self.dark, hc, system);
+        let palette = if self.dark { &self.appearance.dark } else { &self.appearance.light };
+        self.theme = palette.as_ref().filter(|_| !hc).cloned()
+            .unwrap_or_else(|| crate::theme::theme_for(self.dark, hc, system));
     }
 
     /// ポインターが乗っている部品を変える（変わった時だけ、乗った時刻を覚え直す）

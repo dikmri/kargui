@@ -5822,6 +5822,140 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct AppearanceSample {
+        appearance: Option<crate::Appearance>,
+        dark: bool,
+        name: String,
+        saved: Option<String>,
+        checked: bool,
+    }
+
+    impl App for AppearanceSample {
+        fn view(&mut self, ui: &mut Ui) {
+            ui.set_dark(self.dark);
+            if let Some(appearance) = &self.appearance {
+                ui.set_appearance(appearance);
+            }
+            ui.card(|ui| {
+                ui.text_input(&mut self.name).label("Name");
+                if ui.button("Save").clicked() {
+                    self.saved = Some(self.name.clone());
+                }
+                ui.button("Publish").primary();
+                ui.checkbox(&mut self.checked, "Checked");
+            }).label("Sample");
+        }
+    }
+
+    fn preview_palette() -> crate::Theme {
+        crate::Theme {
+            background: crate::rgb(0xf9eee0),
+            field: crate::rgb(0xdff6f0),
+            button: crate::rgb(0xf5e5f0),
+            border: crate::rgb(0x683459),
+            accent: crate::rgb(0x086858),
+            ..crate::Theme::light()
+        }
+    }
+
+    #[test]
+    fn appearance_changes_visible_frames_at_each_scale_without_moving_widgets() {
+        for (scale, stroke) in [(1.0, 2), (1.5, 3)] {
+            let mut h = Harness::with_size(AppearanceSample::default(), 520.0, 360.0, scale);
+            let names = ["Sample", "Name", "Save", "Publish", "Checked"];
+            let original = names.map(|name| h.find(name).unwrap());
+            h.app_mut().appearance = Some(crate::Appearance::default()
+                .light_theme(preview_palette()).border_width(2.0).corner_radius(12.0));
+            h.frame();
+            let img = h.render();
+            assert_eq!(names.map(|name| h.find(name).unwrap()), original);
+            assert_eq!(img.rgb(2, 2), 0xf9eee0);
+            for (r, fill) in [original[0], original[1], original[2], original[4]]
+                .into_iter().zip([0xf9eee0, 0xdff6f0, 0xf5e5f0, 0xdff6f0])
+            {
+                let (x, y) = (r.x as u32, (r.y + r.h / 2.0) as u32);
+                assert_eq!(img.rgb(x + stroke - 1, y), 0x683459, "scaled frame at {r:?}");
+                // 丸いチェックの内側の端はアンチエイリアスがかかるので、1 画素奥で塗りの色を調べる。
+                assert_eq!(img.rgb(x + stroke + 1, y), fill, "inside the frame at {r:?}");
+            }
+            let button = original[2];
+            assert_eq!(img.rgb(button.x as u32, button.y as u32), 0xf9eee0, "rounded corner");
+            let primary = original[3];
+            assert_eq!(img.rgb(primary.x as u32 + 12, (primary.y + primary.h / 2.0) as u32), 0x086858);
+        }
+    }
+
+    #[test]
+    fn appearance_hides_ordinary_frames_without_hiding_keyboard_focus() {
+        let appearance = crate::Appearance::default()
+            .light_theme(preview_palette()).border_width(0.0).corner_radius(0.0);
+        let mut h = Harness::with_size(AppearanceSample { appearance: Some(appearance), ..Default::default() }, 520.0, 360.0, 1.0);
+        let field = h.find("Name").unwrap();
+        let button = h.find("Save").unwrap();
+        let (x, y) = (field.x as u32, (field.y + field.h / 2.0) as u32);
+        let img = h.render();
+        assert_eq!(img.rgb(x, y), 0xdff6f0, "unfocused and borderless");
+        assert_eq!(img.rgb(button.x as u32, button.y as u32), 0xf5e5f0, "square and borderless");
+        h.press(Key::Tab);
+        assert_eq!(focused_name(&h).as_deref(), Some("Name"));
+        assert_eq!(h.render().rgb(x, y), 0x086858, "focus still has a visible outline");
+        h.type_text("Ada").press(Key::Tab).press(Key::Space);
+        assert_eq!(h.app().saved.as_deref(), Some("Ada"));
+        h.click("Checked");
+        assert!(h.app().checked);
+    }
+
+    #[test]
+    fn appearance_persists_respects_light_dark_and_high_contrast_and_resets() {
+        let mut h = Harness::new(AppearanceSample::default());
+        let default_light = h.render();
+        h.set_high_contrast(true);
+        let contrast = h.render();
+        h.set_high_contrast(false);
+        let dark = crate::Theme { background: crate::rgb(0x142535), ..crate::Theme::dark() };
+        h.app_mut().appearance = Some(crate::Appearance::default().light_theme(preview_palette())
+            .dark_theme(dark).border_width(3.0).corner_radius(0.0));
+        h.frame();
+        let custom_light = h.render();
+        assert_eq!(custom_light.rgb(2, 2), 0xf9eee0);
+        h.app_mut().appearance = None;
+        h.app_mut().dark = true;
+        h.frame();
+        assert_eq!(h.render().rgb(2, 2), 0x142535);
+        h.app_mut().dark = false;
+        h.frame();
+        h.set_high_contrast(true);
+        assert!(h.render().pixels == contrast.pixels, "no custom colors or frames in high contrast");
+        h.set_high_contrast(false);
+        assert!(h.render().pixels == custom_light.pixels, "the saved appearance returns");
+        h.app_mut().appearance = Some(crate::Appearance::default());
+        h.frame();
+        assert!(h.render().pixels == default_light.pixels, "reset restores the original pixels");
+    }
+
+    #[test]
+    fn appearance_frame_changes_match_full_redraw() {
+        let mut h = Harness::with_size(AppearanceSample::default(), 520.0, 360.0, 1.0);
+        let (w, height) = (520, 360);
+        let mut pixels = vec![0; (w * height) as usize];
+        let mut summary = crate::damage::Summary::default();
+        let light = crate::Theme { background: crate::Theme::light().background, ..preview_palette() };
+        for appearance in [
+            crate::Appearance::default(),
+            crate::Appearance::default().light_theme(light).border_width(2.0).corner_radius(12.0),
+            crate::Appearance::default().border_width(0.0).corner_radius(0.0),
+            crate::Appearance::default().border_width(f32::INFINITY).corner_radius(f32::NAN),
+        ] {
+            h.app_mut().appearance = Some(appearance);
+            h.frame();
+            let cx = &h.rt.cx;
+            let drawn = crate::cpu_frame::draw(&mut pixels, w, height, &h.rt.draw, &cx.text.atlas, cx.theme.background, &summary, false);
+            summary = drawn.summary;
+            assert!(pixels == h.render().pixels, "changing frames must not leave old border or corner pixels");
+        }
+    }
+
     #[test]
     fn high_contrast_follows_the_system_and_uses_its_palette() {
         let mut h = Harness::new(Contrast::default());

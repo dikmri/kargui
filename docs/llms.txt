@@ -1224,6 +1224,23 @@ ui.set_dark(true);
 assert_eq!(ui.theme().background, kargui::Theme::dark().background);
 ```
 
+### `pub fn set_appearance(&mut self, appearance: &crate::Appearance)`
+
+Sets this window's palettes and widget frames (call before creating widgets).
+
+The appearance stays until changed. Use [`Appearance::default`](crate::Appearance::default)
+to restore the standard appearance. High contrast keeps its own palette and frames.
+This does not change widget sizes, their interaction, native window decorations or native
+file dialogs. Set it separately in [`App::window`](crate::App::window) for a second window.
+
+```
+use kargui::{Appearance, Theme, rgb};
+let light = Theme { accent: rgb(0x006b59), ..Theme::light() };
+let appearance = Appearance::default().light_theme(light).border_width(2.0).corner_radius(10.0);
+ui.set_appearance(&appearance);
+ui.button("Save").primary();
+```
+
 ### `pub fn font(&self) -> Font`
 
 The window's font: the one text uses when its widget has no font of its own.
