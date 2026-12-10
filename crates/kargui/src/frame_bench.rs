@@ -1,5 +1,7 @@
 //! Headless Runtime and CPU drawing microbenchmark.
 
+#[path = "../examples/design_compare/screen.rs"]
+mod search_screen;
 mod workload;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -9,6 +11,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate as kit;
 use crate::cpu_frame::{self, CpuFrame};
 use crate::damage::Summary;
 use crate::runtime::Runtime;
@@ -16,8 +19,6 @@ use crate::text::Text;
 use crate::ui::context::MemoryClipboard;
 use workload::Scenario;
 
-const WIDTH: i32 = 800;
-const HEIGHT: i32 = 480;
 const SCALE: f32 = 1.0;
 const WARMUP: usize = 32;
 const DEFAULT_SAMPLES: usize = 128;
@@ -151,27 +152,28 @@ fn percentiles(values: &mut [u64]) -> (u64, u64) {
     (rank(50), rank(95))
 }
 
-fn draw(rt: &Runtime, pixels: &mut [u32], prev: &Summary, full: bool) -> CpuFrame {
-    cpu_frame::draw(pixels, WIDTH, HEIGHT, &rt.draw, &rt.cx.text.atlas, rt.cx.theme.background, prev, full)
+fn draw(rt: &Runtime, pixels: &mut [u32], (width, height): (i32, i32), prev: &Summary, full: bool) -> CpuFrame {
+    cpu_frame::draw(pixels, width, height, &rt.draw, &rt.cx.text.atlas, rt.cx.theme.background, prev, full)
 }
 
-fn run_pass<const TIMED: bool>(scenario: Scenario, count: usize, samples: &mut Samples) {
+fn run_pass<const TIMED: bool>(scenario: Scenario, viewport: (i32, i32), count: usize, samples: &mut Samples) {
     let name = scenario.name();
     let text = Text::new().expect("the benchmark text engine starts");
     let mut rt = Runtime::new(text, false, Box::new(MemoryClipboard::default()), "Frame benchmark".into());
-    rt.resize(WIDTH as f32, HEIGHT as f32, SCALE);
+    let (width, height) = viewport;
+    rt.resize(width as f32, height as f32, SCALE);
     rt.cx.frozen = Some(Duration::ZERO);
     rt.cx.reduce_motion = true;
     let mut app = scenario.setup(&mut rt);
-    let mut pixels = vec![0; (WIDTH * HEIGHT) as usize];
-    let mut summary = draw(&rt, &mut pixels, &Summary::default(), true).summary;
+    let mut pixels = vec![0; (width * height) as usize];
+    let mut summary = draw(&rt, &mut pixels, viewport, &Summary::default(), true).summary;
     let mut reference = pixels.clone();
 
     for index in 0..WARMUP + count {
         let sample = index >= WARMUP;
         let events = app.step(index);
         let (_, runtime_ns, runtime_allocations) = measure::<TIMED, _>(sample, || rt.frame(&mut app, events));
-        let (frame, cpu_ns, cpu_allocations) = measure::<TIMED, _>(sample, || draw(&rt, &mut pixels, &summary, false));
+        let (frame, cpu_ns, cpu_allocations) = measure::<TIMED, _>(sample, || draw(&rt, &mut pixels, viewport, &summary, false));
         summary = frame.summary;
 
         app.validate(&rt, index);
@@ -191,12 +193,12 @@ fn run_pass<const TIMED: bool>(scenario: Scenario, count: usize, samples: &mut S
         }
     }
 
-    draw(&rt, &mut reference, &summary, true);
+    draw(&rt, &mut reference, viewport, &summary, true);
     if let Some(index) = pixels.iter().zip(&reference).position(|(actual, expected)| actual != expected) {
         panic!(
             "{name}: terminal incremental frame differs from a full redraw at ({}, {}): {:08x} != {:08x}",
-            index % WIDTH as usize,
-            index / WIDTH as usize,
+            index % width as usize,
+            index / width as usize,
             pixels[index],
             reference[index],
         );
@@ -212,7 +214,7 @@ fn sample_count() -> usize {
         .unwrap_or_else(|| panic!("KARGUI_BENCH_SAMPLES must be an integer in 1..={MAX_SAMPLES}, got {value:?}"))
 }
 
-fn output_path() -> PathBuf {
+fn output_path(default_path: &str) -> PathBuf {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = crate_dir.parent().unwrap().parent().unwrap();
     match std::env::var_os("KARGUI_BENCH_OUTPUT") {
@@ -220,11 +222,11 @@ fn output_path() -> PathBuf {
             assert!(!value.is_empty(), "KARGUI_BENCH_OUTPUT must not be empty");
             root.join(value)
         }
-        None => root.join("target/kargui-frame-bench.json"),
+        None => root.join(default_path),
     }
 }
 
-fn write_report(path: &Path, count: usize, scenarios: &[(&str, ScenarioReport)]) -> io::Result<()> {
+fn write_report(path: &Path, (width, height): (i32, i32), count: usize, scenarios: &[(&str, ScenarioReport)]) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         fs::create_dir_all(dir)?;
     }
@@ -237,7 +239,7 @@ fn write_report(path: &Path, count: usize, scenarios: &[(&str, ScenarioReport)])
   "arch": "{}",
   "text_backend": "{TEXT_BACKEND}",
   "debug_assertions": {},
-  "viewport": {{"width": {WIDTH}, "height": {HEIGHT}, "scale": {SCALE}}},
+  "viewport": {{"width": {width}, "height": {height}, "scale": {SCALE}}},
   "warmup_frames": {WARMUP},
   "samples": {count},
   "scenarios": {{"#,
@@ -258,20 +260,31 @@ fn write_report(path: &Path, count: usize, scenarios: &[(&str, ScenarioReport)])
     file.flush()
 }
 
+fn run_comparison<const N: usize>(scenarios: [Scenario; N], viewport: (i32, i32), default_path: &str) {
+    let count = sample_count();
+    let path = output_path(default_path);
+    let reports = scenarios.map(|scenario| {
+        let mut samples = Samples::new(count);
+        run_pass::<true>(scenario, viewport, count, &mut samples);
+        run_pass::<false>(scenario, viewport, count, &mut samples);
+        (scenario.name(), samples.report())
+    });
+    write_report(&path, viewport, count, &reports)
+        .unwrap_or_else(|error| panic!("could not write frame benchmark report to {}: {error}", path.display()));
+    println!("Frame benchmark report: {}", path.display());
+}
+
 #[test]
 #[ignore = "writes a headless frame benchmark report"]
 fn frame_workloads() {
-    let count = sample_count();
-    let path = output_path();
-    let reports = Scenario::ALL.map(|scenario| {
-        let mut samples = Samples::new(count);
-        run_pass::<true>(scenario, count, &mut samples);
-        run_pass::<false>(scenario, count, &mut samples);
-        (scenario.name(), samples.report())
-    });
-    write_report(&path, count, &reports)
-        .unwrap_or_else(|error| panic!("could not write frame benchmark report to {}: {error}", path.display()));
-    println!("Frame benchmark report: {}", path.display());
+    run_comparison(Scenario::ALL, (800, 480), "target/kargui-frame-bench.json");
+}
+
+#[test]
+#[ignore = "compares scrolling the original and redesigned search screens"]
+fn design_comparison() {
+    use search_screen::{WINDOW_HEIGHT, WINDOW_WIDTH};
+    run_comparison(Scenario::DESIGNS, (WINDOW_WIDTH, WINDOW_HEIGHT), "target/kargui-design-bench.json");
 }
 
 #[test]

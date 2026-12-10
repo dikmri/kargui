@@ -307,14 +307,24 @@ pub(crate) fn arrange(nodes: &mut [LayoutNode], i: usize, rect: Rect) {
             }
         }
         Dir::Column | Dir::Scroll => {
-            let sizes: Vec<Size> = n.children.iter().map(|&c| nodes[c].height).collect();
-            let measured: Vec<f32> = n.children.iter().map(|&c| nodes[c].measured.1).collect();
             // スクロールの中は、中身の高さと見える高さの大きいほうを分ける
             let avail = if n.dir == Dir::Scroll { inner.h.max(n.content - 2.0 * n.pad.1) } else { inner.h };
-            let lens = distribute(&sizes, &measured, avail - gaps);
+            let (single, distributed);
+            let lens = if let &[c] = n.children.as_slice()
+                && !matches!(nodes[c].height, Size::Fill(_))
+            {
+                // テキストだけの表の升など、高さが決まった子が 1 つなら分配の作業領域は要らない。
+                single = [fixed_or(nodes[c].height, nodes[c].measured.1)];
+                &single[..]
+            } else {
+                let sizes: Vec<Size> = n.children.iter().map(|&c| nodes[c].height).collect();
+                let measured: Vec<f32> = n.children.iter().map(|&c| nodes[c].measured.1).collect();
+                distributed = distribute(&sizes, &measured, avail - gaps);
+                &distributed
+            };
             let mut y = if n.dir == Dir::Scroll { inner.y - n.offset } else { inner.y };
             let cross_w = if n.dir == Dir::Scroll { (inner.w - n.gutter).max(0.0) } else { inner.w };
-            for (k, h) in lens.into_iter().enumerate() {
+            for (k, &h) in lens.iter().enumerate() {
                 let c = nodes[i].children[k];
                 let (at, w) = cross(nodes[c].width, nodes[c].measured.0, cross_w, align);
                 arrange(nodes, c, Rect::new(inner.x + at, y.round(), w, h.round()));

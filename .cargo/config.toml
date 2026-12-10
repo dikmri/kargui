@@ -1,2 +1,3 @@
 [alias]
 frame-bench = "test --locked --profile frame-bench -p kargui --features frame-bench --lib frame_bench::frame_workloads -- --exact --ignored --nocapture"
+design-bench = "test --locked --profile frame-bench -p kargui --features frame-bench --lib frame_bench::design_comparison -- --exact --ignored --nocapture"

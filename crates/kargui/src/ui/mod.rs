@@ -322,6 +322,10 @@ pub(crate) struct Overlay {
 }
 
 impl Kind {
+    fn body_label(text: String) -> Self {
+        Self::Label { text, size: TextKind::Body, bold: false, weak: false, strike: false, wrap: false, right: false, font: None }
+    }
+
     pub fn interactive(&self) -> bool {
         matches!(
             self,
@@ -955,8 +959,7 @@ impl<'a> Ui<'a> {
     /// ```
     #[track_caller]
     pub fn label(&mut self, text: impl Into<String>) -> Label<'_> {
-        let kind = Kind::Label { text: text.into(), size: TextKind::Body, bold: false, weak: false, strike: false, wrap: false, right: false, font: None };
-        let (idx, id) = self.add(kind, Dir::Leaf);
+        let (idx, id) = self.add(Kind::body_label(text.into()), Dir::Leaf);
         Label(self.handle(idx, id))
     }
 
@@ -7551,10 +7554,10 @@ impl<'u> Table<'u, '_> {
             }
         }
         // 列の幅（論理ピクセル）。つまみをつかんで動かすと変わり、kargui が覚える
-        let mut widths: Vec<Option<f32>> = Vec::with_capacity(columns.len());
+        let mut px_widths = Vec::with_capacity(columns.len());
         for (k, c) in columns.iter().enumerate() {
             let Some(start) = c.width else {
-                widths.push(None);
+                px_widths.push(None);
                 continue;
             };
             let grip = Id(hash_of((id.0, k, "grip")));
@@ -7581,13 +7584,12 @@ impl<'u> Table<'u, '_> {
                     crate::log::event("table.column_width", &format!("column={k} by=drag"), &format!("width={w}"));
                 }
             }
-            widths.push(Some(w));
+            px_widths.push(Some((w * scale).round()));
         }
-        let px_widths: Vec<Option<f32>> = widths.iter().map(|w| w.map(|w| (w * scale).round())).collect();
-        let rights: Vec<bool> = columns.iter().map(|c| c.right).collect();
         // 見出しの行: 見出しと、その右の幅を変えるつまみ（行の升の間の 8 の所に置く）
         let sortable = sort.is_some();
         let current = sort.as_deref().copied().flatten();
+        let focusable = sortable || px_widths.iter().any(Option::is_some);
         let mut heads = Vec::with_capacity(columns.len());
         {
             let mut tui = ui.child(idx);
@@ -7603,8 +7605,6 @@ impl<'u> Table<'u, '_> {
             for (k, c) in columns.iter().enumerate() {
                 let hid = Id(hash_of((id.0, k, "heading")));
                 let dir = current.filter(|&(col, _)| col == k).map(|(_, asc)| asc);
-                // 幅を変えられる列がある表では、並べ替えられなくても見出しに焦点を置ける（キーボードで幅を変えるため）
-                let focusable = sortable || px_widths.iter().any(Option::is_some);
                 // 左の端のつまみは見出しの前に置く
                 if px_widths[k].is_some() && grip_left(k) {
                     push_column_grip(&mut hui, Id(hash_of((id.0, k, "grip"))), grip_w);
@@ -7665,8 +7665,9 @@ impl<'u> Table<'u, '_> {
             list = list.selection(s);
         }
         list.type_ahead = type_ahead;
+        let pad = (CELL_PAD * scale).round();
         list.show_keyed(key, |rui, i| {
-            let mut tr = TableRow { ui: rui, widths: &px_widths, rights: &rights, col: 0 };
+            let mut tr = TableRow { ui: rui, widths: &px_widths, columns, pad, col: 0 };
             row(&mut tr, i);
         })
     }
@@ -7687,11 +7688,26 @@ impl<'u> Table<'u, '_> {
 pub struct TableRow<'r, 'a> {
     ui: &'r mut Ui<'a>,
     widths: &'r [Option<f32>],
-    rights: &'r [bool],
+    columns: &'r [TableColumn],
+    pad: f32,
     col: usize,
 }
 
 impl TableRow<'_, '_> {
+    #[track_caller]
+    fn push_cell(&mut self) -> (usize, Id) {
+        let k = self.col;
+        self.col += 1;
+        let (c, id) = self.ui.add(Kind::Column, Dir::Column);
+        let l = &mut self.ui.tree.layout[c];
+        l.width = self.widths.get(k).copied().flatten().map_or(Size::Fill(1.0), Size::Fixed);
+        // 列の幅は中身で広げず、見出しと同じ左右の余白で切り取る。
+        l.clip = true;
+        l.pad = (self.pad, 0.0);
+        l.align = if self.columns.get(k).is_some_and(|c| c.right) { Align::End } else { Align::Start };
+        (c, id)
+    }
+
     /// The next cell, built in `f` (any widgets: a check box, a button, a progress bar).
     ///
     /// ```
@@ -7709,17 +7725,7 @@ impl TableRow<'_, '_> {
     /// ```
     #[track_caller]
     pub fn cell(&mut self, f: impl FnOnce(&mut Ui)) {
-        let k = self.col;
-        self.col += 1;
-        let (c, _) = self.ui.add(Kind::Column, Dir::Column);
-        let pad = (CELL_PAD * self.ui.cx.scale).round();
-        let l = &mut self.ui.tree.layout[c];
-        l.width = self.widths.get(k).copied().flatten().map_or(Size::Fill(1.0), Size::Fixed);
-        // 中身が列より広い時は切り取る。名前の長い行だけ後ろの列が右へずれないように、残りの幅の列も中身より狭くできる
-        l.clip = true;
-        // 升の内側の左右の余白（右寄せの列と左寄せの列が詰まらないように。見出しも同じだけ内側に描く）
-        l.pad = (pad, 0.0);
-        l.align = if self.rights.get(k).copied().unwrap_or(false) { Align::End } else { Align::Start };
+        let (c, _) = self.push_cell();
         f(&mut self.ui.child(c));
     }
 
@@ -7762,10 +7768,9 @@ impl TableRow<'_, '_> {
     /// ```
     #[track_caller]
     pub fn text(&mut self, text: impl Into<String>) {
-        let text = text.into();
-        self.cell(|ui| {
-            ui.label(text);
-        });
+        let (c, id) = self.push_cell();
+        // 子はこの文字だけ。呼び出し位置の出現数も、操作用の Handle も要らない。
+        self.ui.child(c).push(Id(hash_of((id.0, "text"))), Kind::body_label(text.into()), Dir::Leaf);
     }
 }
 
