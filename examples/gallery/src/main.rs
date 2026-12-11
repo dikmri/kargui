@@ -1,17 +1,17 @@
-// 部品の見本（kargui の例）。左の一覧で部品を選ぶと、右にその部品の見本が出る（1 部品 1 ページ）。どのページも、
-// ふつうの状態と押せない状態を並べ、使う関数の名前を見出しの下に出す。一覧は文字を打つと飛べる（List::type_ahead）。
+// 左の一覧から部品を選び、右のページで見た目と操作を確かめる。
+// 題の帯で明暗・外観を変えても、各ページで入力した値は残る。
 #![windows_subsystem = "windows"]
 
 use std::time::{Duration, Instant};
 
 use kargui::ui::{TableColumn, TreeBuilder};
-use kargui::{App, Color, Date, Dock, DockSide, DockTo, FileDialog, Frame, Icon, Image, Notification, NotificationAction, Options, Rect, Size, Time, Ui, rgb};
+use kargui::{Align, App, Appearance, Color, Date, Dock, DockSide, DockTo, FileDialog, Frame, IRect, Icon, Image, Notification, NotificationAction, Options, PointerButton, Rect, Size, Surface, SurfaceEvent, Theme, Time, Ui, rgb};
 use taskcore::{args, log};
 
 const DEFAULT_LOG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs/gallery.log");
 
 /// ページ（名前と、使う関数）
-const PAGES: [(&str, &str); 25] = [
+const PAGES: [(&str, &str); 29] = [
     ("ボタン", "button · icon_button · toggle_button · link"),
     ("チェックと切り替え", "checkbox · toggle · dark_mode_switch"),
     ("ひとつを選ぶ", "radio_group · segmented · dropdown"),
@@ -20,29 +20,76 @@ const PAGES: [(&str, &str); 25] = [
     ("進み具合", "progress · progress_busy · spinner"),
     ("画像とアイコン", "image · icon"),
     ("文字", "label · heading · rich_text"),
-    ("入れ物", "card · group · separator · row · column"),
+    ("入れ物", "card · group · separator · row · column · space"),
     ("開閉する節", "expander"),
     ("一覧", "list"),
     ("表", "table"),
     ("木", "tree"),
     ("日付と時刻", "date_picker · time_picker"),
     ("色", "color_picker"),
-    ("タブ", "tabs"),
+    ("タブ", "tabs · closable_tabs"),
     ("格子と仕切り", "grid · split_left_right"),
-    ("メニューとツールバー", "menu_button · toolbar · context_menu"),
+    ("メニューとツールバー", "menu_bar · menu_button · toolbar · context_menu"),
     ("浮き出しとダイアログ", "popup · dialog · tooltip"),
-    ("ファイルのダイアログ", "file_dialog · chosen_file"),
+    ("ファイルのダイアログ", "file_dialog · chosen_file · file_dialog_cancelled"),
     ("自由に描く面", "canvas"),
     ("引っ張って落とす", "drag_source · dropped · animate"),
     ("ドッキング", "dock · Dock"),
     ("トレイ", "tray · hide_window · show_window"),
     ("通知", "notify · notification_clicked"),
+    ("コードエディター", "code_editor"),
+    ("外部サーフェス", "surface · Surface::update"),
+    ("重ねる配置と上下分割", "stack · split_top_bottom · split_keep_bottom"),
+    ("別ウィンドウ", "window · App::window"),
 ];
+
+const DOCUMENTS: [(u8, &str); 2] = [(0, "main.rs"), (1, "notes.txt")];
+const CODE: &str = concat!(
+    "fn main() {\n",
+    "    // UTF-8 の文字列を表示する\n",
+    "    let name = \"部品の見本\";\n",
+    "    println!(\"こんにちは、{name}！\");\n",
+    "    // 横スクロール: 0123456789 abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopqrstuvwxyz\n",
+    "}\n",
+);
+const PREVIEW: &str = "gallery-preview";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Default,
+    Rounded,
+    Frameless,
+}
+
+impl Style {
+    const CHOICES: [(Self, &str); 3] = [
+        (Self::Default, "既定"),
+        (Self::Rounded, "角丸"),
+        (Self::Frameless, "枠なし"),
+    ];
+
+    fn appearance(self) -> Appearance {
+        match self {
+            Self::Default => Appearance::default(),
+            Self::Rounded => Appearance::default()
+                .light_theme(Theme { accent: rgb(0x006b59), ..Theme::light() })
+                .dark_theme(Theme { accent: rgb(0x75dfc0), ..Theme::dark() })
+                .border_width(2.0)
+                .corner_radius(10.0),
+            Self::Frameless => Appearance::default()
+                .light_theme(Theme { field: rgb(0xe7edf4), ..Theme::light() })
+                .border_width(0.0)
+                .corner_radius(0.0),
+        }
+    }
+}
 
 struct Gallery {
     page: Option<usize>,
     split: f32,
     dark: Option<bool>,
+    style: Style,
+    appearance: Appearance,
     started: Instant,
     // ページの部品の値
     clicks: u32,
@@ -66,7 +113,11 @@ struct Gallery {
     time: Option<Time>,
     color: Color,
     tab: u8,
+    document: u8,
+    documents: Vec<(u8, &'static str)>,
     inner_split: f32,
+    top_split: f32,
+    bottom_split: f32,
     popup: bool,
     dialog: bool,
     chosen: Option<String>,
@@ -76,6 +127,11 @@ struct Gallery {
     picture: Image,
     dock: Dock<&'static str>,
     saved_dock: Option<String>,
+    code: String,
+    surface: Surface,
+    surface_clicks: u32,
+    preview_open: bool,
+    preview: Options,
     // トレイ（24 ページ目）: アイコンを出すか、閉じるボタンで隠れるか、押した回数、次のビューで行う事
     tray_on: bool,
     close_to_tray: bool,
@@ -169,6 +225,8 @@ impl Gallery {
             page: Some(0),
             split: 220.0,
             dark: None,
+            style: Style::Default,
+            appearance: Appearance::default(),
             started,
             clicks: 0,
             bold: false,
@@ -191,7 +249,11 @@ impl Gallery {
             time: None,
             color: rgb(0x1a73e8),
             tab: 0,
+            document: DOCUMENTS[0].0,
+            documents: DOCUMENTS.to_vec(),
             inner_split: 160.0,
+            top_split: 65.0,
+            bottom_split: 65.0,
             popup: false,
             dialog: false,
             chosen: None,
@@ -201,6 +263,14 @@ impl Gallery {
             picture: picture(),
             dock: default_dock(),
             saved_dock: None,
+            code: CODE.into(),
+            surface: Surface::new(),
+            surface_clicks: 0,
+            preview_open: false,
+            preview: Options {
+                size: (420.0, 220.0),
+                ..Options::new("別ウィンドウ（kargui）")
+            },
             tray_on: false,
             close_to_tray: true,
             tray_clicks: 0,
@@ -243,6 +313,49 @@ impl Gallery {
         }
     }
 
+    fn code_editor(&mut self, ui: &mut Ui) {
+        let reset = ui.button("コードを元に戻す").clicked();
+        if reset {
+            self.code.clear();
+            self.code.push_str(CODE);
+        }
+        let accent = ui.theme().accent;
+        let keyword = self.code.find("println!").map(|i| (i..i + "println!".len(), accent));
+        let caret = ui.code_editor(&mut self.code)
+            .label("Rust のコード")
+            .rows(8)
+            .width(Size::Fill(1.0))
+            .colors(keyword.as_slice())
+            .caret();
+        let line = self.code.as_bytes()[..caret].iter().filter(|&&b| b == b'\n').count() + 1;
+        ui.label(format!("{line} 行目。Tab で字下げ、Esc のあと Tab で欄から移動")).weak().wrap();
+    }
+
+    fn surface(&mut self, ui: &mut Ui) {
+        let view = ui.surface(&self.surface).height(Size::Fixed(180.0)).label("外部描画の市松模様");
+        let Some((w, h)) = view.pixel_size().filter(|&(w, h)| w > 0 && h > 0) else { return };
+        let clicks = view.events().iter().filter(|event| {
+            matches!(event, SurfaceEvent::PointerDown { button: PointerButton::Left, .. })
+        }).count() as u32;
+        if clicks > 0 || self.surface.size() != (w, h) {
+            self.surface_clicks += clicks;
+            let colors = if self.surface_clicks % 2 == 0 {
+                [0xff17314f, 0xff80b4eb]
+            } else {
+                [0xff18443a, 0xffa1dbb6]
+            };
+            self.surface.update(w, h, &[IRect::new(0, 0, w as i32, h as i32)], |pixels| {
+                for (y, row) in pixels.chunks_exact_mut(w as usize).enumerate() {
+                    for (x, pixel) in row.iter_mut().enumerate() {
+                        *pixel = colors[(x / 24 + y / 24) % 2];
+                    }
+                }
+            });
+        }
+        ui.label(format!("{w} × {h} px ・押した回数: {}", self.surface_clicks)).weak();
+        ui.label("面を押すと、外部で描いた画素の色が変わる").weak().wrap();
+    }
+
     fn page(&mut self, ui: &mut Ui, page: usize) {
         match page {
             0 => {
@@ -272,7 +385,9 @@ impl Gallery {
             1 => {
                 ui.checkbox(&mut self.check, "メールで知らせる");
                 ui.toggle(&mut self.on, "自動で保存する");
-                ui.dark_mode_switch("暗い表示");
+                if ui.dark_mode_switch("暗い表示").changed() {
+                    self.dark = Some(ui.dark());
+                }
                 Self::disabled(ui, |ui| {
                     let mut c = true;
                     ui.checkbox(&mut c, "メールで知らせる");
@@ -310,7 +425,7 @@ impl Gallery {
                     ui.image(&self.picture).label("色の移り変わり");
                     ui.image(&self.picture).size(128.0, 128.0).label("2 倍");
                 });
-                ui.row(|ui| {
+                ui.grid(&[Size::Fill(1.0); 7], |ui| {
                     for icon in Icon::ALL {
                         ui.icon(icon);
                     }
@@ -349,6 +464,11 @@ impl Gallery {
                     ui.label("並べる");
                     ui.fill();
                     ui.label("右の端");
+                });
+                ui.column(|ui| {
+                    ui.label("縦に");
+                    ui.space(8.0);
+                    ui.label("並べる");
                 });
             }
             9 => {
@@ -408,6 +528,27 @@ impl Gallery {
                 ui.tabs(&mut self.tab, &[(0, "一般"), (1, "表示"), (2, "詳しい設定")], |ui, t| {
                     ui.label(format!("{} 番目のタブの中身", t + 1));
                 });
+                ui.separator();
+                if ui.button("書類のタブを元に戻す").clicked() {
+                    self.documents.clear();
+                    self.documents.extend(DOCUMENTS);
+                    self.document = DOCUMENTS[0].0;
+                }
+                if self.documents.is_empty() {
+                    ui.label("開いている書類はありません").weak();
+                } else {
+                    let tabs = ui.closable_tabs(&mut self.document, &self.documents, |ui, id| {
+                        ui.label(format!("書類: {}", DOCUMENTS[id as usize].1));
+                    });
+                    if let Some(i) = tabs.closed() {
+                        let (id, _) = self.documents.remove(i);
+                        if id == self.document
+                            && let Some(&(next, _)) = self.documents.get(i.min(self.documents.len().saturating_sub(1)))
+                        {
+                            self.document = next;
+                        }
+                    }
+                }
             }
             16 => {
                 ui.grid(&[Size::Auto, Size::Fill(1.0)], |ui| {
@@ -424,6 +565,18 @@ impl Gallery {
                 self.inner_split = s;
             }
             17 => {
+                ui.menu_bar(|bar| {
+                    bar.menu("表示", |m| {
+                        m.check(&mut self.bold, "固定");
+                        m.separator();
+                        m.submenu("表示順", |m| {
+                            if m.item("名前順にする").clicked() {
+                                self.clicks += 1;
+                            }
+                        });
+                        m.item("選べない項目").enabled(false);
+                    });
+                });
                 ui.toolbar(|tb| {
                     if tb.button(Icon::Plus, "追加").clicked() {
                         self.clicks += 1;
@@ -444,6 +597,7 @@ impl Gallery {
                         self.clicks += 1;
                     }
                 });
+                ui.label(format!("選んだ回数: {}", self.clicks)).weak();
             }
             18 => {
                 let more = ui.button("浮き出しを開く").tooltip("押すと下に浮き出しを開く");
@@ -458,9 +612,12 @@ impl Gallery {
                 if ui.button("ダイアログを開く").clicked() {
                     self.dialog = true;
                 }
+                let mut close = false;
                 ui.dialog(&mut self.dialog, "確かめ", |ui| {
                     ui.label("ダイアログの中身。Esc で閉じる");
+                    close = ui.button("閉じる").clicked();
                 });
+                self.dialog &= !close;
             }
             19 => {
                 if ui.button("ファイルを開く…").clicked() {
@@ -468,6 +625,8 @@ impl Gallery {
                 }
                 if let Some(path) = ui.chosen_file("open") {
                     self.chosen = Some(path.display().to_string());
+                } else if ui.file_dialog_cancelled("open") {
+                    self.chosen = Some("ファイル選択を取り消しました".into());
                 }
                 ui.label(self.chosen.as_deref().unwrap_or("まだ選んでいない")).weak();
             }
@@ -507,7 +666,7 @@ impl Gallery {
                             moved = Some((from, b));
                         }
                     }
-                });
+                }).align(Align::Stretch);
                 if let Some(((from, k), to)) = moved
                     && from != to
                     && k < self.boxes[from].len()
@@ -587,19 +746,52 @@ impl Gallery {
                 ui.label(format!("最後に押された所: {answer}"));
                 ui.label("同じキーで出すので、新しい通知は前の通知を置き換える。Windows は最初の通知の時に、見本の名前をレジストリ（HKEY_CURRENT_USER\\Software\\Classes\\AppUserModelId\\gallery-kargui）に書く").weak().wrap();
             }
+            25 => self.code_editor(ui),
+            26 => self.surface(ui),
+            27 => {
+                ui.stack(|ui| {
+                    let fill = ui.theme().selected;
+                    ui.canvas(220.0, 64.0, |d| {
+                        d.rounded_rect(Rect::new(0.0, 0.0, 220.0, 64.0), 12.0, fill);
+                    }).label("重ねる配置の背景");
+                    ui.label("面に重ねた文字").bold();
+                });
+                ui.split_top_bottom(&mut self.top_split, |ui, pane| {
+                    ui.label(if pane == 0 { "上（高さを指定）" } else { "下" });
+                }).height(Size::Fixed(148.0)).label("上の区画の高さ");
+                ui.split_keep_bottom(&mut self.bottom_split, |ui, pane| {
+                    ui.label(if pane == 0 { "上" } else { "下（高さを維持）" });
+                }).height(Size::Fixed(148.0)).label("下の区画の高さ");
+            }
+            28 => {
+                if ui.button("別ウィンドウを開く").enabled(!self.preview_open).clicked() {
+                    self.preview_open = true;
+                    ui.request_frame();
+                }
+                if ui.button("別ウィンドウを閉じる").enabled(self.preview_open).clicked() {
+                    self.preview_open = false;
+                    ui.request_frame();
+                }
+                ui.label(if self.preview_open { "別ウィンドウを表示中" } else { "別ウィンドウは閉じています" });
+            }
             _ => {}
         }
     }
 }
 
 impl App for Gallery {
-    // ドッキングの別の窓（23 ページ目のパネルを、右クリックの Move to a new window で出した物）
+    // 別ウィンドウにも、ギャラリーで選んだ明暗・外観を使う。
     fn window(&mut self, key: &str, ui: &mut Ui) {
         if let Some(d) = self.dark {
             ui.set_dark(d);
         }
+        ui.set_appearance(&self.appearance);
         if self.dock.has_window(key) {
             self.dock_panels(ui);
+        } else if key == PREVIEW {
+            ui.heading("別ウィンドウの中身");
+            ui.label("ここで入力した名前は「文字の入力」ページにも表示されます。").wrap();
+            ui.text_input(&mut self.name).label("別ウィンドウの名前").hint("名前").width(Size::Fill(1.0));
         }
     }
 
@@ -607,6 +799,9 @@ impl App for Gallery {
         if let Some(d) = self.dark {
             ui.set_dark(d);
         }
+        ui.set_appearance(&self.appearance);
+        // 閉じた知らせを、ボタンと表示状態を作る前に受け取る。
+        ui.window(PREVIEW, &self.preview, &mut self.preview_open);
         if self.tray_on {
             self.tray(ui);
         }
@@ -633,6 +828,7 @@ impl App for Gallery {
         }
         // kargui が描く題の帯（Options::custom_title_bar）に、見本の名前と明暗の切り替えを置く。帯を描かない OS では
         // 窓のいちばん上の行になる
+        let mut style = self.style;
         ui.title_bar(|ui| {
             ui.label("部品の見本").bold();
             let mut dark = ui.dark();
@@ -640,7 +836,16 @@ impl App for Gallery {
                 self.dark = Some(dark);
                 log::event("gallery.dark", "", &dark.to_string());
             }
+            ui.segmented(&mut style, &Style::CHOICES);
+            if ui.high_contrast() {
+                ui.label("高コントラスト").weak();
+            }
         });
+        if self.style != style {
+            self.style = style;
+            self.appearance = style.appearance();
+            ui.request_frame();
+        }
         let mut split = self.split;
         ui.split_left_right(&mut split, |ui, pane| {
             if pane == 0 {
@@ -653,7 +858,9 @@ impl App for Gallery {
                 ui.heading(PAGES[page].0);
                 ui.label(PAGES[page].1).weak().monospace();
                 ui.separator();
-                ui.scroll(|ui| self.page(ui, page)).grow();
+                ui.keyed(page, |ui| {
+                    ui.scroll(|ui| self.page(ui, page)).grow();
+                });
             }
         })
         .label("部品の一覧の幅")
@@ -685,6 +892,7 @@ fn main() {
     let mut options = Options::new("部品の見本（kargui）");
     options.size = (900.0, 620.0);
     options.min_size = Some((600.0, 400.0));
+    options.dark = a.dark;
     options.position = a.pos;
     options.activate = !a.no_focus;
     // 題の帯は kargui が描く（Windows。GNOME はいつも kargui が描く）
@@ -701,6 +909,8 @@ fn main() {
     }
     let mut app = Gallery::new(started);
     app.dark = a.dark;
+    app.preview.position = a.pos.map(|(x, y)| (x + 40.0, y + 48.0));
+    app.preview.activate = options.activate;
     // 写真を撮る時に、始めのページを決める（GALLERY_PAGE=6 なら画像とアイコン）
     if let Some(p) = std::env::var("GALLERY_PAGE").ok().and_then(|v| v.parse::<usize>().ok()) {
         app.page = Some(p.min(PAGES.len() - 1));
@@ -724,7 +934,7 @@ mod tests {
         for (i, (name, _)) in PAGES.iter().enumerate() {
             h.app_mut().page = Some(i);
             h.frame();
-            assert!(h.find(name).is_some(), "{name} の見出し");
+            assert!(h.find_all(name).iter().any(|r| r.x > 220.0), "{name} の見出し");
         }
         // いくつかのページの部品
         h.app_mut().page = Some(0);
@@ -734,6 +944,52 @@ mod tests {
         h.app_mut().page = Some(11);
         h.frame();
         assert!(h.find("東京").is_some() && h.find("13,960,000").is_some());
+    }
+
+    #[test]
+    fn closing_both_document_tabs_leaves_an_empty_state_and_reset_reopens_them() {
+        let mut app = Gallery::new(Instant::now());
+        app.page = Some(15);
+        let mut h = Harness::with_size(app, 900.0, 620.0, 1.0);
+        h.click("main.rs").press(Key::Delete);
+        assert!(h.find("書類: notes.txt").is_some());
+        h.click("notes.txt").press(Key::Delete);
+        assert!(h.find("開いている書類はありません").is_some());
+        h.click("書類のタブを元に戻す");
+        assert!(h.find("書類: main.rs").is_some() && h.find("notes.txt").is_some());
+    }
+
+    #[test]
+    fn dark_switch_stays_in_sync_with_the_title_bar_after_starting_in_light_mode() {
+        let mut app = Gallery::new(Instant::now());
+        app.dark = Some(false);
+        app.page = Some(1);
+        let mut h = Harness::with_size(app, 900.0, 620.0, 1.0);
+        h.click("暗い表示").frame();
+        assert_eq!(h.app().dark, Some(true));
+        h.click("暗い色").frame();
+        assert_eq!(h.app().dark, Some(false));
+    }
+
+    #[test]
+    fn closing_the_secondary_window_updates_the_parent_in_the_same_frame() {
+        let mut app = Gallery::new(Instant::now());
+        app.page = Some(28);
+        let mut h = Harness::with_size(app, 900.0, 620.0, 1.0);
+        h.click("別ウィンドウを開く").frame();
+        assert_eq!(h.windows(), [PREVIEW]);
+        h.close_window(PREVIEW);
+        assert!(h.find("別ウィンドウは閉じています").is_some());
+        assert!(h.find("別ウィンドウを表示中").is_none());
+    }
+
+    #[test]
+    fn the_empty_drag_column_accepts_a_drop_near_the_top() {
+        let mut app = Gallery::new(Instant::now());
+        app.page = Some(21);
+        let mut h = Harness::with_size(app, 900.0, 620.0, 1.0);
+        h.drag("りんご", 320.0, -24.0);
+        assert_eq!(h.app().boxes, [vec!["みかん", "ぶどう"], vec!["りんご"]]);
     }
 
     #[test]
