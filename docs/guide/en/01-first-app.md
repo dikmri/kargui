@@ -1,4 +1,4 @@
-<!-- source: ja/01-first-app.md fnv=d5351659065ebf0a -->
+<!-- source: ja/01-first-app.md fnv=6dc21415b45d8e35 -->
 <!-- covers: App Options run Ui::heading Ui::label Ui::button Ui::row sig=c5a08b17950f69d8 -->
 # Your first app
 
@@ -10,7 +10,7 @@ Add kargui to `Cargo.toml` (or run `cargo add kargui`).
 
 ```toml
 [dependencies]
-kargui = "0.6"
+kargui = "0.7"
 ```
 
 For what is newer than the crates.io release, write `kargui = { git = "https://github.com/dikmri/kargui" }`; for a kargui on your disk, write `kargui = { path = "../kargui/crates/kargui" }`. Building on Linux needs the fontconfig development files (`libfontconfig1-dev` and `pkg-config` on Debian and Ubuntu).

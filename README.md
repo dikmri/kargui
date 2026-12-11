@@ -1,6 +1,6 @@
 # kargui
 
-A light native GUI framework for Rust (Windows 10/11, Linux and macOS; version 0.6). The name comes from
+A light native GUI framework for Rust (Windows 10/11, Linux and macOS; version 0.7). The name comes from
 the Japanese word *karui* (light), Rust and GUI. [日本語の README](README.ja.md) (the original; this is
 a translation).
 
@@ -197,8 +197,9 @@ not to display scan-out.
 notifications, high contrast and a default app icon, 0.5 brought apps to macOS, showed kargui's
 own words in English or Japanese, and made long text fast, and 0.6 adds what two real apps (a code
 editor and a web browser) found missing: a field for source code, tabs with close buttons, surfaces
-for pixels drawn outside kargui (video, web pages), full screen and shortcuts with punctuation keys
-(changes and how to upgrade: [CHANGELOG.md](CHANGELOG.md)). As a check,
+for pixels drawn outside kargui (video, web pages), full screen and shortcuts with punctuation keys.
+Version 0.7 adds per-window appearance settings and list styling, and improves scrolling and table
+rendering (changes and how to upgrade: [CHANGELOG.md](CHANGELOG.md)). As a check,
 three ordinary apps were written with kargui alone: a text editor, a household budget and a file
 browser (`examples/notepad`, `examples/expenses`, `examples/files`); what they showed was fixed in
 kargui. `examples/gallery` shows every widget on its own page. Each addition is measured with the
