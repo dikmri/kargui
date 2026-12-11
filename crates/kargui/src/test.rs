@@ -3265,11 +3265,9 @@ mod tests {
 
     #[test]
     fn buttons_next_to_the_scroll_bar_still_work() {
-        // 削除ボタンの右の端は、棒の押せる範囲と重なる。ボタンの本来の範囲はボタンが勝つ
+        // 行の右端のボタンは、スクロールバーの隣でも端まで押せる。
         let mut h = book(100);
         let r = h.find("Delete Item 0").unwrap();
-        let bar = h.rt.cx.prev.lists[0].bar.unwrap();
-        assert!(bar.x < r.right(), "この試験は重なりがある時のため: 棒 {bar:?} ボタン {r:?}");
         let (x, y) = (r.right() - 1.0, r.y + r.h / 2.0);
         press(&mut h, x, y);
         release(&mut h, x, y);
@@ -5406,6 +5404,41 @@ mod tests {
             release(&mut h, l.rect.right() + 1.0, l.rect.bottom() - 6.0);
             assert_eq!(h.rt.cx.scrolls.get(&l.id).copied(), Some(l.rect.h), "{which}: 右の端の外でも 1 ページ動く");
             assert_eq!((h.app().list, h.app().table), (None, None), "{which}: 引いても行は選ばれない");
+        }
+    }
+
+    #[test]
+    fn selection_ends_before_the_right_edge_scrollbar_in_lists_and_tables() {
+        for scale in [1.0, 1.25, 1.5] {
+            let names = (0..60).map(|i| format!("{i} row")).collect();
+            let mut h = Harness::with_size(Fruits { list: Some(2), table: Some(2), names }, 400.0, 550.0, scale);
+            let row_h = (28.0_f32 * scale).round();
+            for contrast in [false, true] {
+                h.set_high_contrast(contrast);
+                let img = h.render();
+                let background = img.rgb(0, 0);
+                for list in &h.rt.cx.prev.lists {
+                    let right = list.rect.right();
+                    assert_eq!(list.thumb.unwrap().right(), right, "{scale}×: thumb must reach the right edge");
+                    let y = (list.rect.y + 2.5 * row_h) as u32;
+                    let x = (right - 1.0) as u32;
+                    let selected = img.rgb(x / 2, y);
+                    assert_ne!(selected, background, "a selected row is visible");
+                    assert_eq!(img.rgb(x, y), background, "a selected row must not paint the scrollbar lane");
+                }
+            }
+            h.set_high_contrast(false);
+            h.app_mut().names.truncate(1);
+            h.app_mut().list = Some(0);
+            h.app_mut().table = Some(0);
+            h.frame();
+            let img = h.render();
+            for list in &h.rt.cx.prev.lists {
+                assert!(list.thumb.is_none());
+                let x = (list.rect.right() - 1.0) as u32;
+                let y = (list.rect.y + row_h / 2.0) as u32;
+                assert_ne!(img.rgb(x, y), img.rgb(0, 0), "a list that fits needs no empty lane");
+            }
         }
     }
 

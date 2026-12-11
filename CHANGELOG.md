@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- List and table scrollbars now sit at the right edge by default. Row selection and hover
+  stop before the scrollbar. Lists that fit without scrolling still use the full width.
 - `CanvasView::height`: a canvas's height can be a `Size` like its width (`Size::Fill(1.0)` makes
   it as tall as the space it is in). Found while porting a web browser: the line between the tabs
   and the page was a canvas as tall as the page had been, which kept the window from getting

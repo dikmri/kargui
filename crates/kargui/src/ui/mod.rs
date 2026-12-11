@@ -8300,7 +8300,7 @@ impl<'u> List<'u, '_> {
             let (ridx, _) = list_ui.push(rid, kind, Dir::Row);
             list_ui.tree.layout[ridx].row_index = i;
             list_ui.tree.layout[ridx].gap = (8.0 * scale).round();
-            // 左右 12: 右端に重なるスクロールの棒（端から 3〜9 px）に、行の中身がかからない
+            // 行の中身は左右 12 px 内側。右のスクロールバーの領域には描かない。
             list_ui.tree.layout[ridx].pad = ((ROW_PAD * scale).round(), 0.0);
             let mut row_ui = list_ui.child(ridx);
             row(&mut row_ui, i);

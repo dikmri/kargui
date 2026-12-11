@@ -37,6 +37,7 @@ mod sz {
     pub const KNOB: f32 = 18.0;
     pub const SLIDER_TRACK: f32 = 4.0;
     pub const SCROLLBAR_W: f32 = 6.0;
+    pub const SCROLLBAR_INSET: f32 = 3.0;
     /// スクロールの棒の左に足す、押せる幅（棒は細いので）
     pub const SCROLLBAR_SLOP: f32 = 4.0;
     /// チェックとスイッチの当たりの余白（左右・上下）
@@ -216,7 +217,7 @@ fn button_icon(small: bool) -> f32 {
 }
 
 /// スクロールの入れ物の右に空ける幅（論理ピクセル。棒の幅と、棒の左右のすき間）
-pub(crate) const SCROLL_GUTTER: f32 = sz::SCROLLBAR_W + 3.0 + 4.0;
+pub(crate) const SCROLL_GUTTER: f32 = sz::SCROLLBAR_W + sz::SCROLLBAR_INSET + sz::SCROLLBAR_SLOP;
 
 /// スライダーの溝の左端と長さ（つまみの半分ずつ内側）。押した位置から値を決める時も同じ値を使う
 pub(crate) fn slider_track(r: Rect, scale: f32) -> (f32, f32) {
@@ -1080,6 +1081,8 @@ impl Painter<'_> {
             // 部分は親（RichText）が描く
             Kind::RichSpan { .. } => {}
             Kind::Item { selected, tab_stop } => {
+                // 一覧の行の背景と焦点の枠は、スクロールバーの領域の手前で止める。
+                let r = self.row.map_or(r, |(_, row)| row);
                 let t = self.cx.theme.clone();
                 let enabled = !tree.info[i].disabled;
                 if *selected && self.cx.high_contrast {
@@ -1992,16 +1995,17 @@ impl Painter<'_> {
     }
 
     /// スクロールの棒のつまみと押せる範囲（中身が見える範囲より高いときだけ）
-    fn scrollbar_geometry(&self, r: Rect, content_h: f32, offset: f32) -> (Option<Rect>, Option<Rect>) {
-        if content_h <= r.h + 0.5 {
+    fn scrollbar_geometry(&self, r: Rect, content_h: f32, offset: f32, inset: f32) -> (Option<Rect>, Option<Rect>) {
+        let right = r.right() - self.px(inset);
+        let w = self.px(sz::SCROLLBAR_W).min(right - r.x);
+        if content_h <= r.h + 0.5 || w <= 0.0 {
             return (None, None);
         }
-        let w = self.px(sz::SCROLLBAR_W);
-        let thumb = self.scrollbar_thumb(Rect::new(r.right() - w - self.px(3.0), r.y, w, r.h), r.h, content_h, offset);
-        let x = thumb.x;
-        // 押せる範囲は、つまみの左に余白、右は部品の右の端からさらに余白（端のすぐ外を押しても棒に当たる）
+        let thumb = self.scrollbar_thumb(Rect::new(right - w, r.y, w, r.h), r.h, content_h, offset);
+        // つまみの左と、部品の右端のすぐ外までは押せる。
         let slop = self.px(sz::SCROLLBAR_SLOP);
-        let bar = Rect::new(x - slop, r.y, r.right() - x + 2.0 * slop, r.h);
+        let x = (thumb.x - slop).max(r.x);
+        let bar = Rect::new(x, r.y, r.right() + slop - x, r.h);
         (Some(thumb), Some(bar))
     }
 
@@ -2035,7 +2039,7 @@ impl Painter<'_> {
         let id = tree.info[i].id;
         let l = &tree.layout[i];
         // 中の一覧より先に入れる（ホイールと棒は、後に入れた内側の物から探す）
-        let (thumb, bar) = self.scrollbar_geometry(r, l.content, l.offset);
+        let (thumb, bar) = self.scrollbar_geometry(r, l.content, l.offset, sz::SCROLLBAR_INSET);
         let k = self.prev.lists.len();
         self.prev.lists.push(ListInfo { id, rect: r, content_h: l.content, thumb, bar, arrows: None, order: 0, smooth_wheel: false });
         self.d.push_scroll(IRect::covering(r), id.0, l.offset as i32);
@@ -2287,7 +2291,7 @@ impl Painter<'_> {
         }
         self.d.pop_clip();
         // ホイールとスクロールの棒（一覧と同じ仕組み。cx.scrolls を動かす）
-        let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset);
+        let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset, sz::SCROLLBAR_INSET);
         self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, arrows: None, order: self.prev.hits.len(), smooth_wheel: false });
         if let Some(th) = thumb {
             self.draw_thumb(id, th);
@@ -2458,7 +2462,7 @@ impl Painter<'_> {
         }
         self.d.pop_clip();
         self.d.pop_clip();
-        let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset);
+        let (thumb, bar) = self.scrollbar_geometry(view, content_h, offset, sz::SCROLLBAR_INSET);
         self.prev.lists.push(ListInfo { id, rect: view, content_h, thumb, bar, arrows: None, order: self.prev.hits.len(), smooth_wheel: false });
         if let Some(th) = thumb {
             self.draw_thumb(id, th);
@@ -2479,10 +2483,13 @@ impl Painter<'_> {
         let content_h = count as f32 * l.row_h;
         let line = self.line();
         let sep = self.cx.theme.separator;
-        let (mut thumb, bar) = self.scrollbar_geometry(r, content_h, l.offset);
+        // 既定のつまみは右端に置く。色付きの溝ではつまみを両端の矢印と同じ位置に寄せる。
+        let inset = if scrollbar_track.is_some() { sz::SCROLLBAR_INSET } else { 0.0 };
+        let (mut thumb, bar) = self.scrollbar_geometry(r, content_h, l.offset, inset);
+        let rows = bar.map_or(r, |bar| Rect::new(r.x, r.y, (bar.x.round() - r.x).max(0.0), r.h));
         let track = scrollbar_track.zip(bar).and_then(|(color, bar)| {
             let track = Rect::new(bar.x, r.y, r.right() - bar.x, r.h).snapped();
-            // 狭い一覧で行の見える幅がなくなるなら、従来どおりつまみだけを重ねる
+            // 行が入らないほど狭い一覧では、つまみだけを描く。
             (track.x > r.x.round() && track.w > 0.0 && track.h > 0.0).then_some((track, color))
         });
         let arrows = track.filter(|_| scrollbar_arrows).and_then(|(track, _)| {
@@ -2500,18 +2507,15 @@ impl Painter<'_> {
         }
         let k = self.prev.lists.len();
         self.prev.lists.push(ListInfo { id, rect: r, content_h, thumb, bar, arrows, order: 0, smooth_wheel });
-        let mut viewport = IRect::covering(r);
-        if let Some((track, _)) = track {
-            // 右の溝は行と一緒に描いたり、スクロールの画素コピーで動かしたりしない
-            viewport.w = track.x as i32 - viewport.x;
-        }
-        self.d.push_scroll(viewport, id.0, l.offset as i32);
+        // スクロールバーの領域は行の描画・当たり・スクロール時の画素コピーに含めない。
+        self.d.push_scroll(IRect::covering(rows), id.0, l.offset as i32);
         let outer = self.clip;
-        self.clip = intersect(r, outer).unwrap_or(Rect::new(r.x, r.y, 0.0, 0.0));
+        self.clip = intersect(rows, outer).unwrap_or(Rect::new(r.x, r.y, 0.0, 0.0));
         let alternate_row_color = alternate_row_color.filter(|_| !self.cx.high_contrast);
         for &c in &l.children {
             let layout = &tree.layout[c];
-            let row = layout.rect;
+            let mut row = layout.rect;
+            row.w = row.w.min((rows.right() - row.x).max(0.0));
             if let Some(color) = alternate_row_color && layout.row_index % 2 == 1 {
                 self.d.fill(row, color, 0.0);
             }
